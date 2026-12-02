@@ -1,0 +1,19 @@
+# Credenciales locales
+.env
+.env.*
+!.env.example
+config.json
+
+# Entornos, cachés y cobertura
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Estado privado generado al ejecutar el bot
+/data/fiesta_profiles.json
+/data/*.tmp
+bot_log.txt
