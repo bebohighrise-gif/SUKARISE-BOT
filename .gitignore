@@ -2,7 +2,6 @@
 .env
 .env.*
 !.env.example
-config.json
 
 # Entornos, cachés y cobertura
 .venv/

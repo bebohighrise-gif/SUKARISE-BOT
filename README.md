@@ -10,10 +10,9 @@ Se requiere Python 3.13 o posterior, un bot creado en Sukarise y una cuenta con 
 python -m venv .venv
 source .venv/bin/activate              # Windows: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-cp config.example.json config.json
 ```
 
-Edita `config.json` con el ID del propietario, los IDs de administradores/moderadores y, si quieres, ajusta las coordenadas predeterminadas de las zonas VIP, directivo y DJ. No publiques `config.json`: está excluido por `.gitignore`.
+El repositorio incluye `config.json` únicamente con valores de ejemplo. Antes de arrancar, reemplaza los marcadores por los IDs del propietario y, si aplica, de administradores/moderadores; puedes ajustar también las zonas VIP, directivo y DJ. En alojamiento, usa un archivo de configuración privado si la plataforma lo permite. No subas IDs reales ni credenciales a GitHub: `config.json` ya está versionado y sus cambios serán visibles en el repositorio.
 
 Pasa token e ID de sala al SDK mediante variables de entorno:
 
