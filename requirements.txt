@@ -1,1 +1,2 @@
+setuptools>=68.2.2
 sukarisebot @ git+https://github.com/fluxuscode/sukarise-bot-sdk.git@3ad6b28859cd6645e3ba4e985eb5ad49321a2a80

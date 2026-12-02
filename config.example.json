@@ -1,0 +1,21 @@
+{
+  "room_id": "TU_ROOM_ID_AQUI",
+  "owner_id": "TU_OWNER_ID_AQUI",
+  "admin_ids": [],
+  "moderator_ids": [],
+  "vip_zone": {
+    "x": 16.0,
+    "y": 17.0,
+    "z": 19.0
+  },
+  "dj_zone": {
+    "x": 15.5,
+    "y": 16.0,
+    "z": 2.5
+  },
+  "directivo_zone": {
+    "x": 5.0,
+    "y": 17.5,
+    "z": 4.5
+  }
+}
