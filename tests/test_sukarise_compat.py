@@ -218,3 +218,35 @@ def test_vip_requires_exactly_500_gold(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "guest" in vip_users
 
     asyncio.run(scenario())
+
+
+def test_sdk_start_reads_token_from_config_and_preserves_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    import main
+    from sukarisebot import Bot as SDKBot
+
+    calls = []
+
+    def fake_start(self, *, token=None, room_id=None, url=None, clean_room=False, reconnect=True):
+        calls.append({"token": token, "room_id": room_id})
+
+    monkeypatch.setattr(SDKBot, "start", fake_start)
+    monkeypatch.delenv("SUKARISEBOT_TOKEN", raising=False)
+    monkeypatch.delenv("SUKARISEBOT_ROOM_ID", raising=False)
+
+    monkeypatch.setitem(main.config, "token", "TU_TOKEN_AQUI")
+    monkeypatch.setitem(main.config, "room_id", "TU_ROOM_ID_AQUI")
+    Bot().start()
+    assert calls[-1] == {"token": None, "room_id": None}
+
+    monkeypatch.setitem(main.config, "token", "token-from-config")
+    monkeypatch.setitem(main.config, "room_id", "room-from-config")
+    Bot().start()
+    assert calls[-1] == {"token": "token-from-config", "room_id": "room-from-config"}
+
+    monkeypatch.setenv("SUKARISEBOT_TOKEN", "token-from-env")
+    monkeypatch.setenv("SUKARISEBOT_ROOM_ID", "room-from-env")
+    Bot().start()
+    assert calls[-1] == {"token": "token-from-env", "room_id": "room-from-env"}
+
+    Bot().start(token="token-from-cli", room_id="room-from-cli")
+    assert calls[-1] == {"token": "token-from-cli", "room_id": "room-from-cli"}

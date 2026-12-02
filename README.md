@@ -12,9 +12,9 @@ source .venv/bin/activate              # Windows: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-El repositorio incluye `config.json` únicamente con valores de ejemplo. Antes de arrancar, reemplaza los marcadores por los IDs del propietario y, si aplica, de administradores/moderadores; puedes ajustar también las zonas VIP, directivo y DJ. En alojamiento, usa un archivo de configuración privado si la plataforma lo permite. No subas IDs reales ni credenciales a GitHub: `config.json` ya está versionado y sus cambios serán visibles en el repositorio.
+El repositorio incluye `config.json` con valores de ejemplo. Puedes poner el token en el campo `token`, junto con `room_id` y los IDs del propietario/administradores/moderadores; ajusta las zonas si hace falta. El token y la sala de `config.json` se usan como fallback. Si proporcionas argumentos al SDK o variables de entorno, estos tienen prioridad. Aunque el repositorio sea privado, no hagas commit de un token real: colaboradores autorizados pueden verlo y el secreto permanece en el historial de Git. Para mayor seguridad, usa un archivo privado del alojamiento o variables de entorno.
 
-Pasa token e ID de sala al SDK mediante variables de entorno:
+Opcionalmente, puedes sobrescribir token y sala con variables de entorno:
 
 ```bash
 export SUKARISEBOT_TOKEN="srbot_..."
@@ -22,7 +22,7 @@ export SUKARISEBOT_ROOM_ID="room-..."
 python -m sukarisebot main:Bot
 ```
 
-En PowerShell:
+En PowerShell (también opcional):
 
 ```powershell
 $env:SUKARISEBOT_TOKEN = "srbot_..."
@@ -30,7 +30,7 @@ $env:SUKARISEBOT_ROOM_ID = "room-..."
 python -m sukarisebot main:Bot
 ```
 
-Si usas `!room`, mantén actualizado `room_id` dentro de `config.json` y ejecuta el proceso bajo un supervisor que lo vuelva a iniciar al terminar. El token es una credencial: no lo incluyas en el repositorio, registros ni capturas.
+Si usas `!room`, mantén actualizado `room_id` dentro de `config.json` y ejecuta el proceso bajo un supervisor que lo vuelva a iniciar al terminar. No compartas el token en registros ni capturas; si alguna vez lo guardas en un commit, considera revocarlo y generar otro.
 
 ## Ayuda y permisos
 

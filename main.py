@@ -167,6 +167,15 @@ FORBIDDEN_ZONES = config.get("forbidden_zones", [])
 BOT_WALLET = config.get("bot_wallet", 0)
 BOT_ID = config.get("bot_id", "")
 
+def _config_value(key: str) -> Optional[str]:
+    """Devuelve valores de texto utilizables y descarta marcadores de plantilla."""
+    value = config.get(key)
+    if isinstance(value, str):
+        value = value.strip()
+        if value and not value.startswith("TU_"):
+            return value
+    return None
+
 # ── Estado de pausa del bot (persistente) ──
 BOT_PAUSED = False
 PAUSE_FILE = "data/bot_paused.json"
@@ -654,6 +663,20 @@ class Bot(BaseBot):
     @command("help", description="")
     async def _sdk_help_dispatch(self, ctx) -> None:
         return None
+
+    def start(
+        self,
+        *,
+        token: Optional[str] = None,
+        room_id: Optional[str] = None,
+        url: Optional[str] = None,
+        clean_room: bool = False,
+        reconnect: bool = True,
+    ) -> None:
+        """Usa la configuración local como fallback, conservando la prioridad del SDK."""
+        token = token or os.environ.get("SUKARISEBOT_TOKEN") or _config_value("token")
+        room_id = room_id or os.environ.get("SUKARISEBOT_ROOM_ID") or _config_value("room_id")
+        super().start(token=token, room_id=room_id, url=url, clean_room=clean_room, reconnect=reconnect)
 
     def __init__(self):
         super().__init__()
