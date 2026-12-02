@@ -6414,5 +6414,5 @@ signal.signal(signal.SIGTERM, signal_handler)
 # PUNTO DE ENTRADA
 # ============================================================================
 
-# Eliminado el bloque if __name__ == "__main__": para evitar doble conexión.
-# El bot se inicia usando: python -m sukarisebot main:Bot --room ID --token srbot_...
+if __name__ == "__main__":
+    Bot().start()

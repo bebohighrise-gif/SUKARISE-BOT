@@ -30,6 +30,12 @@ $env:SUKARISEBOT_ROOM_ID = "room-..."
 python -m sukarisebot main:Bot
 ```
 
+También puedes iniciar el bot directamente desde el archivo principal:
+
+```bash
+python main.py
+```
+
 Si usas `!room`, mantén actualizado `room_id` dentro de `config.json` y ejecuta el proceso bajo un supervisor que lo vuelva a iniciar al terminar. No compartas el token en registros ni capturas; si alguna vez lo guardas en un commit, considera revocarlo y generar otro.
 
 ## Ayuda y permisos
