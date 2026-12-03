@@ -5199,7 +5199,14 @@ class Bot(BaseBot):
         USER_JOIN_TIMES[user_id] = time.time()
         USER_INFO[user_id]["time_joined"] = time.time()
 
-        welcome_message = f"Bienvenido @{username} a SOLETEROS. Ponte cómodo y disfruta la sala."
+        welcome_messages = [
+            f"👋 ¡Bienvenido/a @{username} a SOLETEROS! Ponte cómodo/a y disfruta la sala. ✨",
+            f"🌟 ¡Qué alegría verte, @{username}! Bienvenido/a a SOLETEROS. 🎉",
+            f"💖 ¡Hola @{username}! Gracias por entrar; esperamos que te diviertas en SOLETEROS. 🎶",
+            f"🎊 ¡Bienvenido/a @{username}! La sala te recibe con buena energía. 🪩",
+            f"✨ @{username}, ya estás en SOLETEROS. ¡Pásalo genial con nosotros! 💃",
+        ]
+        welcome_message = random.choice(welcome_messages)
 
         # Enviar bienvenida solo por susurro privado con reintentos
         max_attempts = 3

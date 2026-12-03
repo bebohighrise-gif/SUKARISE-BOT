@@ -30,6 +30,16 @@ No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. L
 - Se inicializa el reloj de uptime, se corrigen `JAIL_USERS`/`FOLLOW_TARGET` en el manejador DM y se normalizan conversaciones persistidas como objetos `{id, username}`.
 - La ayuda filtra los comandos de emote según `emotes_enabled`; `bold_msg` elimina marcas Markdown que el chat no renderiza como formato nativo.
 
+## Matriz de cobertura del prompt original
+
+1. **Chat público, DM y roles — cubierto.** `on_chat` y `on_whisper` bloquean los comandos de inbox antes de ejecutar lógica pública; `on_message` valida suscripción y cada comando privado aplica su rol efectivo. Las consultas privadas responden por `send_message` al `conversation_id` correspondiente.
+2. **Bienvenidas múltiples con emojis — cubierto.** `on_user_join` selecciona aleatoriamente una de cinco bienvenidas distintas, todas con emojis, y las envía por whisper con reintentos.
+3. **Colores del chat — cubierto.** El SDK no ofrece un formato nativo de color para `BotAPI.chat`; `SukariseCompat.chat` elimina etiquetas `<#...>` y las respuestas también dejaron de generarlas.
+4. **Owner y administración — cubierto.** Las comprobaciones `OWNER_ID`, administrador y moderador se mantienen en los handlers; `get_staff_help_for_user` lista los controles administrativos y los exclusivos del propietario.
+5. **Emotes y `help` — cubierto.** `get_user_help` solo inserta comandos de emote si `EMOTES_ENABLED` está activo; además, `handle_command` rechaza esos comandos cuando están deshabilitados.
+6. **Comandos rotos o sin respuesta — cubierto en la implementación revisada.** Se eliminaron `!trackme`, `!TPus`, `!give`, comandos de voz, `move_user_to_room`, `join_conversation`, tipos de mensaje heredados y stubs de voz/privilegios. Las ramas inalcanzables posteriores a `!room` y `!test` también fueron retiradas.
+7. **SDK real — cubierto.** El adaptador usa las APIs reales fijadas (`chat`, `whisper`, `teleport_user`, `emote`, `react`, moderación, inventario, outfit, wallet, conversaciones y `send_message`); las interacciones usan `target_user_id` y no inventan emotes sincronizados.
+
 ## Comprobaciones
 
 La suite de regresión con Python 3.13 y el SDK fijado en `requirements.txt` cubre transporte, separación sala/DM, ayuda segmentada por rol, moderación, VIP por propina exacta, emotes y rutas de comandos. También se compilan `main.py` y los módulos de prueba con `py_compile`.
@@ -42,6 +52,6 @@ La suite de regresión con Python 3.13 y el SDK fijado en `requirements.txt` cub
 - Cuando `emotes_enabled` es falso, los comandos de emote y `!help interaction` ya no ejecutan ni anuncian acciones de emote.
 - Las interacciones usan `target_user_id` real del SDK para dirigir el emote del bot; ya no se finge que el usuario objetivo ejecuta un segundo emote.
 - Se actualizó `!help` para listar los controles de propietario implementados (`!delpoint`, zonas, spawn y restricciones `!x`/`!y`).
-- `SukariseCompat.chat` elimina etiquetas `<#...>` no renderizadas por el chat real; se conservaron las bienvenidas y sus emojis.
+- `SukariseCompat.chat` elimina etiquetas `<#...>` no renderizadas por el chat real; se conservaron cinco bienvenidas variadas con emojis.
 
 La validación disponible en este entorno es sintaxis, JSON y diff. La suite completa de pytest requiere Python 3.13, mientras que el entorno de auditoría solo dispone de Python 3.12.
