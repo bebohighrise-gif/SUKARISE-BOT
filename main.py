@@ -256,6 +256,11 @@ SUBSCRIBERS = set()  # Usuarios suscritos para recibir invitaciones
 SUBSCRIBER_HISTORY = set() # Usuarios que alguna vez se suscribieron
 ACTIVE_CONVERSATIONS = {}  # {user_id: conversation_id}
 
+# Ruta de caminata del bot. Se guarda aparte de config.json para no mezclar
+# coordenadas dinámicas con credenciales y configuración de conexión.
+WALK_ROUTE_FILE = "data/walk_route.json"
+WALK_ROUTE_INTERVAL = 300
+
 ALTURAS_PROHIBIDAS = {}
 
 # Constantes de reintentos
@@ -725,6 +730,9 @@ class Bot(BaseBot):
         self.announcement_task = None
         self.console_msg_task = None
         self.inventory_task = None
+        self.walk_route_task = None
+        self.walk_route_points = []
+        self.walk_route_index = 0
         self.bot_username = None  # Se rellena dinámicamente en on_start
         self.start_time = time.time()
 
@@ -912,6 +920,28 @@ class Bot(BaseBot):
                                 safe_print(f"⚠️ Error parseando punto: {line.strip()} - {e}")
             safe_print(f"✅ Puntos de teletransporte cargados: {len(TELEPORT_POINTS)} puntos")
 
+            # Cargar la ruta de caminata en orden. Los registros inválidos se
+            # ignoran para que un archivo editado manualmente no detenga el bot.
+            self.walk_route_points = []
+            if os.path.exists(WALK_ROUTE_FILE):
+                with open(WALK_ROUTE_FILE, "r", encoding="utf-8") as f:
+                    route_data = json.load(f)
+                if isinstance(route_data, list):
+                    for point in route_data:
+                        if not isinstance(point, dict):
+                            continue
+                        try:
+                            self.walk_route_points.append({
+                                "name": str(point.get("name") or f"punto-{len(self.walk_route_points) + 1}"),
+                                "x": float(point["x"]),
+                                "y": float(point["y"]),
+                                "z": float(point["z"]),
+                                "facing": point.get("facing", "FrontRight"),
+                            })
+                        except (KeyError, TypeError, ValueError):
+                            continue
+            safe_print(f"✅ Puntos de ruta cargados: {len(self.walk_route_points)}")
+
             # Cargar corazones
             if os.path.exists("data/hearts.txt"):
                 with open("data/hearts.txt", "r", encoding="utf-8") as f:
@@ -1005,6 +1035,9 @@ class Bot(BaseBot):
                 for name, coords in sorted(TELEPORT_POINTS.items()):
                     f.write(f"{name}|{coords['x']}|{coords['y']}|{coords['z']}\n")
             safe_print(f"✅ Puntos de teletransporte guardados: {len(TELEPORT_POINTS)}")
+
+            with open(WALK_ROUTE_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.walk_route_points, f, indent=2, ensure_ascii=False)
 
             # Guardar outfits
             if SAVED_OUTFITS:
@@ -1227,21 +1260,22 @@ class Bot(BaseBot):
             return USER_INFO[user_id].get("total_time_in_room", 0)
         return 0
 
-    def get_help_for_user(self, user_id: str, username: str) -> str:
-        """Primer mensaje de !help: comandos de usuario y, si corresponde, de VIP."""
+    def get_help_for_user(self, user_id: str, username: str, is_dm: bool = False) -> str:
+        """Ayuda base; los comandos de bandeja solo aparecen dentro de DM."""
         lines = [
             "👤 COMANDOS DE USUARIO:",
             "!info, !role, !stats, !online, !myid",
             "!heart @user [cantidad], !love @user1 @user2",
             "!tp [punto público], !tplist",
             "!leaderboard heart/active, !rank, !achievements, !daily",
-            "DM: !ping, !time, !test, !uptime, !roominfo, !outfit, !coinflip, !random",
             "!help",
         ]
         if EMOTES_ENABLED:
             lines.insert(3, "!emote list, !stop")
             lines.append("!punch, !slap, !hug, !laugh, !boom @user")
-        lines.extend(["!sub / !unsub (solo por DM)", "!invite @user (solo por DM)"])
+        if is_dm:
+            lines.append("📨 COMANDOS DM: !ping, !time, !test, !uptime, !roominfo, !outfit, !coinflip, !random")
+            lines.append("!sub / !unsub, !invite @user")
         if self.is_vip(user_id) or self.is_vip_by_username(username):
             lines.extend([
                 "",
@@ -1250,21 +1284,22 @@ class Bot(BaseBot):
             ])
         return "\n".join(lines)
 
-    def get_staff_help_for_user(self, user_id: str) -> str:
-        """Segundo mensaje de !help: solo aparece para staff y enumera permisos efectivos."""
+    def get_staff_help_for_user(self, user_id: str, is_dm: bool = False) -> str:
+        """Ayuda de staff, con comandos DM privilegiados solo dentro de DM."""
         if self.is_admin(user_id) or user_id == OWNER_ID:
             lines = [
                 "🛡️ COMANDOS ADMINISTRADOR:\n"
-                "!kick, !ban, !unban, !mute, !unmute, !freeze, !jail, !unjail, !banlist, !mutelist\n"
-                "!givevip, !unvip, !auto, !stopauto, !invite all, !room [id], !dmbulk <mensaje>, !gold\n"
-                "!send, !goto, !summ, !tome, !tp, !follow, !unfollow, !say, !mimic, !copyoutfit\n"
-                "!tip all/only, !wallet, !outfit, !setvipzone, !setdj, !setspawn, !addzone\n"
-                "!walk, !sit, !privileges @user"
+                "!kick,!ban,!unban,!mute,!unmute,!freeze,!jail,!unjail\n"
+                "!givevip,!unvip,!auto,!invite all,!room,!dmbulk,!gold,!send,!goto,!summ,!tome,!tp\n"
+                "!tip all/only,!wallet,!outfit,!addzone,!walk,!sentar,!sit,!privileges\n"
+                "🚶 RUTA: !ruta iniciar,!cambiar,!ruta parar,!nocaminar"
             ]
             if user_id == OWNER_ID:
                 lines.append(
-                    "👑 EXCLUSIVOS PROPIETARIO: !restart, !setdirectivo, !addmod, !removemod, !delpoint, !setvipzone, !setdj, !setspawn, !x, !y, !buy, !channel, !leaveconv"
+                    "👑 EXCLUSIVOS PROPIETARIO: !restart, !aquí, !setdirectivo, !addmod, !removemod, !delpoint, !setvipzone, !setdj, !setspawn, !x, !y, !buy, !channel, !leaveconv"
                 )
+            if is_dm:
+                lines.append("📨 DM STAFF: !dm <mensaje>, !auto <mensaje> <segundos>, !stopauto")
             return "\n".join(lines)
         if self.is_moderator(user_id):
             return (
@@ -1289,6 +1324,59 @@ class Bot(BaseBot):
     def calculate_distance(self, pos1, pos2) -> float:
         """Calcula la distancia entre dos posiciones"""
         return ((pos1.x - pos2.x)**2 + (pos1.y - pos2.y)**2 + (pos1.z - pos2.z)**2)**0.5
+
+    @staticmethod
+    def _position_from_location(location):
+        """Devuelve una posición caminable; un asiento no es una coordenada."""
+        if isinstance(location, Position):
+            return location
+        return None
+
+    async def _current_user_location(self, user_id):
+        """Busca la ubicación actual de un usuario en el roster de la sala."""
+        response = await self.highrise.get_room_users()
+        if isinstance(response, Error):
+            return None
+        return next((position for current_user, position in response.content if current_user.id == user_id), None)
+
+    def _route_permission(self, user_id: str) -> bool:
+        """Solo propietario, creador o administrador pueden controlar la ruta."""
+        return self.is_admin(user_id) or self.is_owner(user_id)
+
+    def save_walk_route(self):
+        """Persiste la ruta sin tocar config.json ni sus claves."""
+        os.makedirs(os.path.dirname(WALK_ROUTE_FILE), exist_ok=True)
+        with open(WALK_ROUTE_FILE, "w", encoding="utf-8") as f:
+            json.dump(self.walk_route_points, f, indent=2, ensure_ascii=False)
+
+    async def stop_walk_route(self):
+        """Detiene la tarea de caminata sin cambiar los puntos guardados."""
+        task = self.walk_route_task
+        self.walk_route_task = None
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def walk_route_loop(self):
+        """Camina por los puntos en orden, uno cada cinco minutos."""
+        try:
+            while self.walk_route_points:
+                point = self.walk_route_points[self.walk_route_index % len(self.walk_route_points)]
+                self.walk_route_index = (self.walk_route_index + 1) % len(self.walk_route_points)
+                await self.highrise.move_to(Position(point["x"], point["y"], point["z"], facing=point.get("facing", "FrontRight")))
+                log_event("BOT", f"Ruta: caminando a {point['name']} ({point['x']}, {point['y']}, {point['z']})")
+                await asyncio.sleep(WALK_ROUTE_INTERVAL)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_event("ERROR", f"Ruta de caminata detenida por error: {exc}")
+            safe_print(f"❌ Error en la ruta de caminata: {exc}")
+        finally:
+            if asyncio.current_task() is self.walk_route_task:
+                self.walk_route_task = None
 
     async def teleport_user(self, user_id: str, x: float, y: float, z: float):
         """Teletransporta al usuario"""
@@ -1538,9 +1626,9 @@ class Bot(BaseBot):
 
         # Comando !help
         if msg == "!help":
-            await send_response(self.get_help_for_user(user_id, username))
+            await send_response(self.get_help_for_user(user_id, username, is_dm=is_dm))
             await asyncio.sleep(0.5)
-            staff_help = self.get_staff_help_for_user(user_id)
+            staff_help = self.get_staff_help_for_user(user_id, is_dm=is_dm)
             if staff_help:
                 await send_response(staff_help)
             return
@@ -1813,6 +1901,57 @@ class Bot(BaseBot):
             await send_response( f"🛑 Detuviste todas las animaciones en la sala.")
             return
 
+        # !aquí guarda la posición actual del propietario como punto de
+        # caminata. No recibe nombre ni argumentos: cada uso añade un punto
+        # nuevo al final de la ruta.
+        normalized_msg = msg.casefold().replace("í", "i")
+        if normalized_msg == "!aqui":
+            if not self.is_owner(user_id):
+                await send_response("❌ Solo el propietario puede marcar puntos con !aquí.")
+                return
+            location = await self._current_user_location(user_id)
+            if not isinstance(location, Position):
+                await send_response("❌ Debes estar de pie en el suelo para marcar una ruta; un asiento no sirve como coordenada.")
+                return
+            name = f"punto-{len(self.walk_route_points) + 1}"
+            point = {"name": name, "x": location.x, "y": location.y, "z": location.z, "facing": location.facing}
+            self.walk_route_points.append(point)
+            self.save_walk_route()
+            await send_response(f"📍 Posición guardada: ({location.x:.2f}, {location.y:.2f}, {location.z:.2f}). Punto {len(self.walk_route_points)} de la ruta.")
+            return
+
+        if normalized_msg.startswith("!aqui "):
+            await send_response("❌ !aquí no lleva argumentos. Úsalo solo para marcar la posición actual.")
+            return
+
+        # !ruta iniciar / !cambiar hace caminar al bot por los puntos cada 5 min.
+        if normalized_msg in {"!ruta iniciar", "!ruta start", "!cambiar", "!caminar"}:
+            if not self._route_permission(user_id):
+                await send_response("❌ Solo propietario o administradores pueden iniciar la ruta del bot.")
+                return
+            if not self.walk_route_points:
+                await send_response("❌ No hay puntos. El propietario debe usar !aquí en cada posición que quiera marcar.")
+                return
+            if self.walk_route_task and not self.walk_route_task.done():
+                await send_response("ℹ️ La ruta ya está activa.")
+                return
+            self.walk_route_task = asyncio.create_task(self.walk_route_loop())
+            await send_response(f"🚶 Ruta iniciada: {len(self.walk_route_points)} puntos, uno cada 5 minutos.")
+            return
+
+        if normalized_msg in {"!ruta parar", "!ruta stop", "!pararuta", "!nocaminar"}:
+            if not self._route_permission(user_id):
+                await send_response("❌ Solo propietario o administradores pueden detener la ruta del bot.")
+                return
+            await self.stop_walk_route()
+            await send_response("🛑 El bot dejó de caminar. Los puntos guardados no se han borrado.")
+            return
+
+        if normalized_msg in {"!ruta", "!ruta estado"}:
+            active = bool(self.walk_route_task and not self.walk_route_task.done())
+            await send_response(f"🚶 Ruta: {'activa' if active else 'detenida'} | puntos: {len(self.walk_route_points)} | intervalo: 5 minutos")
+            return
+
         # Operaciones adicionales del SDK real: solo staff autorizado.
         if msg.startswith("!walk "):
             if not (self.is_admin(user_id) or user_id == OWNER_ID):
@@ -1832,17 +1971,25 @@ class Bot(BaseBot):
                 await send_response(f"❌ No se pudo mover el bot: {exc}")
             return
 
-        if msg.startswith("!sit "):
+        if msg == "!sit" or msg.startswith("!sit ") or msg == "!sentar" or msg.startswith("!sentar "):
             if not (self.is_admin(user_id) or user_id == OWNER_ID):
                 await send_response("❌ Solo administradores y propietario pueden sentar el bot.")
                 return
             parts = msg.split()
-            if len(parts) != 3:
-                await send_response("❌ Uso: !sit <entity_id> <anchor_ix>")
-                return
             try:
-                await self.highrise.sit_on(AnchorPosition(parts[1], int(parts[2])))
-                await send_response("✅ El bot intentará sentarse en ese asiento.")
+                if len(parts) == 1:
+                    location = await self._current_user_location(user_id)
+                    if not isinstance(location, AnchorPosition):
+                        await send_response("❌ Si usas !sentar sin datos, debes estar sentado en el asiento que quieres que use el bot.")
+                        return
+                    anchor = location
+                elif len(parts) == 3:
+                    anchor = AnchorPosition(parts[1], int(parts[2]))
+                else:
+                    await send_response("❌ Usa !sentar desde un asiento o !sit <entity_id> <anchor_ix>.")
+                    return
+                await self.highrise.sit_on(anchor)
+                await send_response("✅ El bot caminará/se sentará en el asiento indicado.")
             except Exception as exc:
                 await send_response(f"❌ No se pudo sentar el bot: {exc}")
             return
@@ -4861,9 +5008,9 @@ class Bot(BaseBot):
 
             elif msg == "!help":
                 await self.highrise.send_message(
-                    conversation_id, self.get_help_for_user(user_id, username)
+                    conversation_id, self.get_help_for_user(user_id, username, is_dm=True)
                 )
-                staff_help = self.get_staff_help_for_user(user_id)
+                staff_help = self.get_staff_help_for_user(user_id, is_dm=True)
                 if staff_help:
                     await self.highrise.send_message(conversation_id, staff_help)
                 return

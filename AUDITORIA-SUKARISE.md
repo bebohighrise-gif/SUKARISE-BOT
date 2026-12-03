@@ -65,5 +65,7 @@ La segunda ampliación no inventa operaciones: añade comandos sobre métodos re
 - `!buy item_id`, `!channel mensaje` y `!leaveconv conversation_id`: únicamente propietario; usan `buy_item`, `channel` y `leave_conversation`.
 - `!dmbulk mensaje` y `!gold`: administrador o propietario; usan `send_bulk_message` y `gold`.
 - Los eventos reales `on_reaction`, `on_channel`, `on_moderate` y `on_error` también están implementados.
+- `!sentar`/`!sit`: administrador o propietario; `!sentar` toma el `AnchorPosition` del asiento donde está el ejecutor y llama a `sit_on`.
+- `!aquí` sin argumentos, `!ruta iniciar`/`!cambiar` y `!ruta parar`/`!nocaminar`: el propietario marca puntos de suelo en orden y propietario/admin controla una tarea que llama a `move_to` cada 300 segundos. La ruta se persiste en `data/walk_route.json`.
 
 `set_privileges` no se expone como comando porque la propia documentación del SDK confirma que Sukarise lo rechaza siempre; ofrecerlo como función ejecutable produciría un comando roto, contrario al prompt.

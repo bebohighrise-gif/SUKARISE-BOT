@@ -62,6 +62,8 @@ def test_help_is_role_filtered_and_sent_in_one_or_two_messages(monkeypatch: pyte
         assert "COMANDOS VIP" not in harness.whispers[0]
         assert "COMANDOS ADMIN" not in harness.whispers[0]
         assert "!help" in harness.whispers[0]
+        assert "!ping" not in harness.whispers[0]
+        assert "!auto" not in harness.whispers[0]
         assert len(harness.whispers[0]) <= 500
 
         await harness.say("vip", "!help")
@@ -119,6 +121,8 @@ def test_help_is_role_filtered_and_sent_in_one_or_two_messages(monkeypatch: pyte
         assert "COMANDOS DE USUARIO" in dm_requests[0].body["content"]
         assert "COMANDOS ADMINISTRADOR" in dm_requests[2].body["content"]
         assert "EXCLUSIVOS PROPIETARIO" in dm_requests[2].body["content"]
+        assert "📨 COMANDOS DM" in dm_requests[0].body["content"]
+        assert "📨 DM STAFF" in dm_requests[2].body["content"]
 
     asyncio.run(scenario())
 

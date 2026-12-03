@@ -71,3 +71,11 @@ Se exponen capacidades adicionales reales mediante comandos protegidos: `!walk` 
 ## Cierre de auditoría
 
 `!invite` funciona únicamente por DM y envía un enlace de sala como texto; no se simula una invitación nativa inexistente. Se retiraron handlers públicos duplicados, ramas inalcanzables, comandos de voz y `!give`, al no existir una operación compatible o una respuesta útil en el SDK fijado. También se corrigió la lectura de outfits, la validación de roles en consultas privadas y el direccionamiento de emotes mediante `target_user_id` real del SDK.
+
+## Movimiento y ruta del bot
+
+El propietario marca la ruta escribiendo únicamente `!aquí` (también se acepta `!aqui`) mientras está de pie en cada posición. Cada uso guarda las coordenadas `x, y, z` al final de la ruta; no lleva nombre ni argumentos. Los puntos se guardan en `data/walk_route.json`, separados de `config.json`.
+
+El propietario o un administrador puede iniciar la ruta con `!ruta iniciar` o `!cambiar`; el bot usa la operación real `move_to` del SDK y camina por los puntos en el orden guardado, avanzando al siguiente cada cinco minutos. `!ruta parar`, `!pararuta` o `!nocaminar` cancela la tarea sin borrar los puntos. `!ruta` muestra el estado actual.
+
+Para sentar al bot, el propietario o un administrador puede situarse en el asiento deseado y escribir `!sentar` (o `!sit`), o conservar la forma técnica `!sit <entity_id> <anchor_ix>`. El SDK solo permite sentarse en un `AnchorPosition` de un mueble; no existe un asiento definido únicamente por coordenadas libres.

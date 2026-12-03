@@ -35,4 +35,6 @@ def test_help_hides_emote_commands_when_disabled(monkeypatch) -> None:
 
     assert "!emote list" not in help_text
     assert "!punch" not in help_text
-    assert "!sub / !unsub (solo por DM)" in help_text
+    assert "!sub / !unsub" not in help_text
+    dm_help_text = bot.get_help_for_user("guest", "guest", is_dm=True)
+    assert "!sub / !unsub" in dm_help_text
