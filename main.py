@@ -45,10 +45,10 @@ class SukariseCompat:
     async def teleport(self, user_id, position):
         return await self.bot.api.teleport_user(user_id, position)
 
-    async def send_emote(self, emote_id):
+    async def send_emote(self, emote_id, target_user_id=None):
         if emote_id in {"stop", "stop_anim", "emote-stop"}:
             raise ResponseError("SukaRise SDK/server does not provide a stop-emote action")
-        return await self.bot.api.emote(emote_id)
+        return await self.bot.api.emote(emote_id, target_user_id=target_user_id)
 
     async def react(self, reaction, user_id):
         return await self.bot.api.react(reaction, user_id)
@@ -114,37 +114,19 @@ class SukariseCompat:
         except Exception as exc:
             return Error(str(exc))
 
-    async def send_message(self, conversation_id, content, message_type="text", **kwargs):
-        """Envía texto por una conversación; el SDK no tiene mensajes de invitación nativos."""
+    async def send_message(self, conversation_id, content):
+        """Envía únicamente texto con la firma real del SDK."""
         if isinstance(conversation_id, dict):
             conversation_id = conversation_id.get("id")
         if not conversation_id:
             raise ResponseError("Conversation id is required")
-        # message_type/room_id pertenecían a una API antigua; se ignoran para
-        # conservar el fallback de texto sin inventar una operación del SDK.
         return await self.bot.api.send_message(conversation_id, content)
-
-    async def join_conversation(self, conversation_id):
-        # El SDK acepta automáticamente solicitudes entrantes de conversación.
-        return None
 
     async def get_user_info(self, user_id):
         entry = self.bot.room.get(user_id)
         if entry is None:
             return Error("SukaRise SDK does not expose the Highrise user-info web API")
         return SimpleNamespace(user=entry.user)
-
-    async def get_voice_status(self):
-        return Error("Voice channels are not available in the SukaRise SDK/server")
-
-    async def add_user_to_voice(self, user_id):
-        raise ResponseError("Voice channels are not available in the SukaRise SDK/server")
-
-    async def remove_user_from_voice(self, user_id):
-        raise ResponseError("Voice channels are not available in the SukaRise SDK/server")
-
-    async def set_privileges(self, user_id, **permissions):
-        raise ResponseError("Changing room privileges is always refused by the SukaRise server")
 
 
 # ============================================================================
@@ -1252,7 +1234,9 @@ class Bot(BaseBot):
                 "!tip all/only, !wallet, !outfit, !setvipzone, !setdj, !setspawn, !addzone"
             ]
             if user_id == OWNER_ID:
-                lines.append("👑 EXCLUSIVOS PROPIETARIO: !restart, !setdirectivo, !addmod, !removemod")
+                lines.append(
+                    "👑 EXCLUSIVOS PROPIETARIO: !restart, !setdirectivo, !addmod, !removemod, !delpoint, !setvipzone, !setdj, !setspawn, !x, !y"
+                )
             return "\n".join(lines)
         if self.is_moderator(user_id):
             return (
@@ -1448,7 +1432,7 @@ class Bot(BaseBot):
 
                 if effective_id:
                     try:
-                        await self.highrise.send_message(effective_id, text, message_type="text")
+                        await self.highrise.send_message(effective_id, text)
                         safe_print(f"✅ [DM SENT] conversation_id: {effective_id}")
                         return
                     except Exception as e:
@@ -1879,9 +1863,6 @@ class Bot(BaseBot):
                     if count == 0: lines.append("Sin datos")
                     await send_response("\n".join(lines))
             return
-
-        # Comando !trackme
-        if msg == "!trackme": await send_response("Activaste seguimiento de actividad!")
 
         # Comando !heartall (Owner/Admin/Moderador)
         if msg == "!heartall":
@@ -3574,35 +3555,6 @@ class Bot(BaseBot):
             await send_response(f"🎁 ¡Recompensa diaria reclamada!\n💖 +{daily_hearts} corazones")
             return
 
-        # Comando !TPus (Owner)
-        if msg.startswith("!TPus"):
-            if user_id != OWNER_ID: await send_response("❌ ¡Solo el propietario puede crear puntos de teletransporte!"); return
-            parts = msg.split()
-            if len(parts) >= 2:
-                point_name = parts[1]
-                response = await self.highrise.get_room_users()
-                if isinstance(response, Error):
-                    await send_response("❌ Error obteniendo usuarios")
-                    log_event("ERROR", f"get_room_users failed: {response.message}")
-                    return
-                users = response.content
-                user_position = next((pos for u, pos in users if u.id == user_id), None)
-                if user_position:
-                    if isinstance(user_position, Position):
-                        TELEPORT_POINTS[point_name] = {"x": user_position.x, "y": user_position.y, "z": user_position.z}
-                        self.save_data()
-                        await send_response( f"📍 Punto de teletransporte '{point_name}' creado en posición: X={user_position.x}, Y={user_position.y}, Z={user_position.z}")
-                    elif isinstance(user_position, AnchorPosition) and user_position.offset:
-                        TELEPORT_POINTS[point_name] = {"x": user_position.offset.x, "y": user_position.offset.y, "z": user_position.offset.z}
-                        save_leaderboard_data()
-                        self.save_data()
-                        await send_response( f"📍 Punto de teletransporte '{point_name}' creado en posición: X={user_position.offset.x}, Y={user_position.offset.y}, Z={user_position.offset.z}")
-                    else:
-                        await send_response("¡Error obteniendo posición del usuario!")
-                else: await send_response("¡Error obteniendo posición del usuario!")
-            else: await send_response("❌ Usa: !TPus [nombre]")
-            return
-
         # Comandos de interacción (Solo VIP+)
         if msg.startswith("!punch") or msg.startswith("!puñetazo") or msg.startswith("!puño") or msg.startswith("!slap") or msg.startswith("!bofetada") or msg.startswith("!flirt") or msg.startswith("!scare") or msg.startswith("!electro") or msg.startswith("!hug") or msg.startswith("!abrazo") or msg.startswith("!ninja") or msg.startswith("!laugh") or msg.startswith("!boom"):
             # Verificar permisos: Solo VIP, Admin y Owner pueden usar interacciones
@@ -3676,10 +3628,12 @@ class Bot(BaseBot):
                 elif command == "!boom": sender_emote_id, receiver_emote_id, action_message = "emote-disappear", "emote-fail1", f"💥 @{user.username} explotó a @{target_username} y literalmente explotó!"
 
                 if sender_emote_id and receiver_emote_id:
-                    # Usar highrise.send_emote directamente en lugar de send_emote_loop
-                    # para evitar el bucle infinito en las interacciones
-                    asyncio.create_task(self.highrise.send_emote(sender_emote_id))
-                    asyncio.create_task(self.highrise.send_emote(receiver_emote_id))
+                    # El SDK solo puede ejecutar el emote del bot y dirigirlo
+                    # hacia el usuario; no puede ejecutar un emote en nombre de él
+                    # ni sincronizar dos emotes.
+                    asyncio.create_task(
+                        self.highrise.send_emote(sender_emote_id, target_user_id=target_user.id)
+                    )
 
                     # Log para debug (opcional)
                     safe_print(f"DEBUG: Interaction - Sender: {user.username} ({sender_emote_id}), Target: {target_username} ({receiver_emote_id})")
@@ -4682,13 +4636,6 @@ class Bot(BaseBot):
                 save_user_conversations()
 
         try:
-            if is_new_conversation:
-                try:
-                    await self.highrise.join_conversation(conversation_id)
-                    await asyncio.sleep(0.5)
-                except Exception as e:
-                    safe_print(f"⚠️ Error uniéndose a conversación: {e}")
-
             response = await self.highrise.get_messages(conversation_id)
             if isinstance(response, Error) or not hasattr(response, 'messages') or not response.messages:
                 return

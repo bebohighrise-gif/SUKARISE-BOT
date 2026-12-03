@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from sukarisebot import CurrencyItem, Position, ResponseError, RoomUser, User
+from sukarisebot import CurrencyItem, Position, RoomUser, User
 from sukarisebot.testing import Harness
 
 from main import Bot, Error
@@ -34,17 +34,11 @@ def test_legacy_transport_maps_to_sukarise_requests() -> None:
     asyncio.run(scenario())
 
 
-def test_unsupported_sdk_features_are_not_reported_as_success() -> None:
-    async def scenario() -> None:
-        bot = Bot()
-        Harness(bot)
-        assert isinstance(await bot.highrise.get_voice_status(), Error)
-        with pytest.raises(ResponseError, match="not available"):
-            await bot.highrise.move_user_to_room("guest-id", "another-room")
-        with pytest.raises(ResponseError, match="always refused"):
-            await bot.highrise.set_privileges("guest-id", moderator=True)
-
-    asyncio.run(scenario())
+def test_unsupported_sdk_features_are_not_exposed_by_the_adapter() -> None:
+    bot = Bot()
+    Harness(bot)
+    for method_name in ("get_voice_status", "add_user_to_voice", "remove_user_from_voice", "move_user_to_room", "set_privileges", "join_conversation"):
+        assert not hasattr(bot.highrise, method_name)
 
 
 def test_help_is_role_filtered_and_sent_in_one_or_two_messages(monkeypatch: pytest.MonkeyPatch) -> None:

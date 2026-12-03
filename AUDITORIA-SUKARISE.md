@@ -21,18 +21,18 @@ La versión conserva el código y las respuestas del bot Fiesta y adapta su comu
 - Perfiles externos: no está disponible el endpoint de perfiles fuera del roster de la sala.
 - DM grupales: las conversaciones del SDK son individuales.
 
-No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. Las acciones no soportadas no se anuncian como disponibles en ayuda y el adaptador devuelve errores explícitos en vez de informar éxito.
+No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. Las acciones no soportadas no se anuncian como disponibles en ayuda ni se exponen como métodos del adaptador.
 
 ## Refactorización adicional
 
 - Los comandos de inbox (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) se bloquean en `on_chat`/`on_whisper` antes de ejecutar efectos; el aviso se envía por whisper y el flujo DM vuelve a comprobar suscripción y rol.
-- `SukariseCompat.send_message` acepta los metadatos heredados de invitación solo para mantener el fallback de texto, pero la llamada real al SDK se limita a `send_message(conversation_id, content)`, que es la firma soportada.
+- `SukariseCompat.send_message` usa únicamente la firma real `send_message(conversation_id, content)`; no conserva metadatos heredados ni tipos de mensaje inventados.
 - Se inicializa el reloj de uptime, se corrigen `JAIL_USERS`/`FOLLOW_TARGET` en el manejador DM y se normalizan conversaciones persistidas como objetos `{id, username}`.
 - La ayuda filtra los comandos de emote según `emotes_enabled`; `bold_msg` elimina marcas Markdown que el chat no renderiza como formato nativo.
 
 ## Comprobaciones
 
-La suite verifica seis pruebas con Python 3.13 y el SDK fijado en `requirements.txt`: traducciones de transporte, rechazo de APIs no soportadas, ayuda segmentada por rol en sala/DM, permisos y solicitudes nativas de moderación en sala, permisos y solicitudes nativas de moderación en DM y VIP por propina exacta de 500. También se compila `main.py` y el módulo de pruebas con `py_compile`.
+La suite de regresión con Python 3.13 y el SDK fijado en `requirements.txt` cubre transporte, separación sala/DM, ayuda segmentada por rol, moderación, VIP por propina exacta, emotes y rutas de comandos. También se compilan `main.py` y los módulos de prueba con `py_compile`.
 
 ## Cierre de la segunda pasada
 
@@ -40,6 +40,8 @@ La suite verifica seis pruebas con Python 3.13 y el SDK fijado en `requirements.
 - Se eliminaron ramas inalcanzables posteriores a `!room` y `!test`, el método no soportado de traslado entre salas y los handlers muertos de voz/`!give`.
 - Se corrigieron las conversaciones persistidas como `{id, username}`, la lectura de outfits mediante `.outfit` y las comprobaciones de rol para `!outfit` y `!wallet` por DM.
 - Cuando `emotes_enabled` es falso, los comandos de emote y `!help interaction` ya no ejecutan ni anuncian acciones de emote.
+- Las interacciones usan `target_user_id` real del SDK para dirigir el emote del bot; ya no se finge que el usuario objetivo ejecuta un segundo emote.
+- Se actualizó `!help` para listar los controles de propietario implementados (`!delpoint`, zonas, spawn y restricciones `!x`/`!y`).
 - `SukariseCompat.chat` elimina etiquetas `<#...>` no renderizadas por el chat real; se conservaron las bienvenidas y sus emojis.
 
 La validación disponible en este entorno es sintaxis, JSON y diff. La suite completa de pytest requiere Python 3.13, mientras que el entorno de auditoría solo dispone de Python 3.12.
