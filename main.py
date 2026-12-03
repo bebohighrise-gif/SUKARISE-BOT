@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import signal
 import sys
 import time
@@ -27,7 +28,9 @@ class SukariseCompat:
         self.bot = bot
 
     async def chat(self, message):
-        return await self.bot.api.chat(message)
+        # El chat del servidor no renderiza etiquetas de color; no las expongas.
+        clean_message = re.sub(r"<#[0-9A-Fa-f]{3,8}>", "", str(message))
+        return await self.bot.api.chat(clean_message)
 
     async def send_whisper(self, user_id, message):
         return await self.bot.api.whisper(user_id, message)
@@ -139,9 +142,6 @@ class SukariseCompat:
 
     async def remove_user_from_voice(self, user_id):
         raise ResponseError("Voice channels are not available in the SukaRise SDK/server")
-
-    async def move_user_to_room(self, user_id, room_id):
-        raise ResponseError("Moving users to another room is not available in the SukaRise SDK/server")
 
     async def set_privileges(self, user_id, **permissions):
         raise ResponseError("Changing room privileges is always refused by the SukaRise server")
@@ -1038,18 +1038,6 @@ class Bot(BaseBot):
             safe_print(f"⚠️ Error buscando usuario @{target}: {exc}")
         return None
 
-    async def on_voice_change(self, users, seconds_left: int) -> None:
-        """Registra cambios del canal de voz sin publicar IDs de usuarios."""
-        try:
-            voice_count = sum(1 for _user, status in users if status == "voice")
-            muted_count = sum(1 for _user, status in users if status == "muted")
-            safe_print(
-                f"🎙️ Estado de voz actualizado: {voice_count} voz, "
-                f"{muted_count} silenciados, {max(0, int(seconds_left or 0))} s restantes"
-            )
-        except Exception as exc:
-            safe_print(f"⚠️ Error procesando evento de voz: {exc}")
-
     def is_owner(self, user_id: str) -> bool:
         """Verifica si es el propietario (dueño de la sala / comprador del bot)"""
         return user_id == OWNER_ID
@@ -1486,15 +1474,17 @@ class Bot(BaseBot):
                 await self.highrise.send_whisper(user.id, text)
 
         command_word = msg.lower().split(maxsplit=1)[0] if msg else ""
+        if not EMOTES_ENABLED and (
+            command_word in {"!emote", "!custom", "!copyemote", "!listemotes", "!automode", "!floss_start", "!floss_stop", "!stop", "!stopall"}
+            or command_word in {"!punch", "!puñetazo", "!puño", "!slap", "!bofetada", "!flirt", "!scare", "!electro", "!hug", "!abrazo", "!ninja", "!laugh", "!boom"}
+        ):
+            await send_response("ℹ️ Los emotes están deshabilitados en esta sala.")
+            return
         if not is_dm and command_word in DM_ONLY_COMMANDS:
             await self.highrise.send_whisper(
                 user_id,
                 "🔒 Este comando solo está disponible por DM. Escríbeme en privado para usarlo.",
             )
-            return
-
-        # Los canales de voz no están disponibles en el SDK de Sukarise.
-        if msg.lower() in {"!voz", "!voice"} or msg.lower().startswith(("!vozadd ", "!vozremove ", "!voiceadd ", "!voiceremove ")):
             return
 
         # Comando !room (room_id)
@@ -1606,7 +1596,12 @@ class Bot(BaseBot):
             return
 
         # Ayuda para secciones
-        if msg == "!help interaction": await send_response("🥊 COMANDOS DE INTERACCIÓN:\n!punch @user — golpear\n!slap @user — bofetada\n!flirt @user — coquetear\n!scare @user — asustar\n!electro @user — electricidad\n!hug @user — abrazar\n!ninja @user — ninja\n!laugh @user — reír\n!boom @user — explosión")
+        if msg == "!help interaction":
+            if not EMOTES_ENABLED:
+                await send_response("ℹ️ Los emotes están deshabilitados en esta sala.")
+            else:
+                await send_response("🥊 COMANDOS DE INTERACCIÓN:\n!punch @user — golpear\n!slap @user — bofetada\n!flirt @user — coquetear\n!scare @user — asustar\n!electro @user — electricidad\n!hug @user — abrazar\n!ninja @user — ninja\n!laugh @user — reír\n!boom @user — explosión")
+            return
         if msg == "!help teleport": await send_response("📍 COMANDOS DE TELETRANSPORTE:\n!tplist — lista de puntos\n[nombre_punto] — teletransporte al punto\n!tele zonaVIP — zona VIP")
         if msg == "!help leaderboard": await send_response("🏆 TABLA DE CLASIFICACIÓN:\n!leaderboard heart — top por corazones\n!leaderboard active — top por actividad")
         if msg == "!help heart": await send_response("❤️ COMANDO DE CORAZONES:\n!heart @usuario [cantidad] — enviar corazones\n💖 También puedes enviar corazones con reacciones!")
@@ -2135,10 +2130,6 @@ class Bot(BaseBot):
                     await send_response( f"👔 INVENTARIO: {total_items} items")
                     for i, item in enumerate(inventory, 1): await send_response( f"{i}. {item.type}: {item.id}"); await asyncio.sleep(0.2)
                 else: await send_response("📦 Inventario vacío")
-            return
-
-        # !give no está disponible porque el SDK no expone set_inventory.
-        if msg.startswith("!give "):
             return
 
         # Comando !wallet (Owner/Admin)
@@ -3141,145 +3132,6 @@ class Bot(BaseBot):
             except: await send_response("❌ Cantidad inválida al final del comando"); return
             return
 
-        # Comando !invite (Para todos los usuarios)
-        if msg == "!invite" or msg.startswith("!invite "):
-            parts = message.split()
-            if len(parts) < 2:
-                await send_response("❌ Uso: !invite @usuario o !invite all")
-                return
-
-            target = parts[1].replace("@", "")
-
-            # Carga global del config
-            try:
-                with open("config.json", "r") as f:
-                    config_data = json.load(f)
-                    room_id = config_data.get("room_id", "694a084d0bde2d163e1191d3")
-            except Exception:
-                room_id = "694a084d0bde2d163e1191d3"
-
-            if target.lower() == "all":
-                if not (self.is_admin(user_id) or user_id == OWNER_ID):
-                    await send_response("❌ Solo administradores pueden usar !invite all.")
-                    return
-
-                # Obtener usuarios actuales en la sala para no invitarlos
-                room_users_response = await self.highrise.get_room_users()
-                if isinstance(room_users_response, Error):
-                    await send_response("❌ No pude consultar los usuarios de la sala; no enviaré invitaciones para evitar duplicados.")
-                    return
-                users_in_room_ids = {u.id for u, _ in room_users_response.content}
-
-                # Copia segura para evitar errores de iteración si el dict cambia
-                convs_to_invite = []
-                # Ahora usamos ACTIVE_CONVERSATIONS en lugar de SUBSCRIBERS para máxima efectividad
-                for uid, conv_data in ACTIVE_CONVERSATIONS.items():
-                    if uid not in users_in_room_ids:
-                        if isinstance(conv_data, dict) and "id" in conv_data:
-                            convs_to_invite.append((uid, conv_data["id"]))
-                        else:
-                            # Fallback si el formato es antiguo
-                            convs_to_invite.append((uid, conv_data))
-
-                count = 0
-
-                if not convs_to_invite:
-                    await send_response("ℹ️ No hay conversaciones activas fuera de la sala para invitar.")
-                    return
-
-                await send_response(f"⏳ Iniciando envío de {len(convs_to_invite)} invitaciones a usuarios con chat activo...")
-
-                for target_uid, conv_id in convs_to_invite:
-                    try:
-                        result = await self.highrise.send_message(
-                            conv_id,
-                            "👋 ¡Hola! Te invitamos a pasar un buen rato en la sala, ¡te esperamos! ✨",
-                            message_type="invite",
-                            room_id=room_id,
-                        )
-                        if isinstance(result, Error):
-                            raise RuntimeError(result.message)
-                        count += 1
-                        # Delay para no saturar el SDK
-                        await asyncio.sleep(1.0)
-                    except Exception as invite_err:
-                        safe_print(f"❌ Fallo al enviar invitación a {target_uid}: {invite_err}")
-                        # Si la conversación es inválida, la removemos
-                        if any(err in str(invite_err).lower() for err in ["invalid", "not active", "not found"]):
-                            if target_uid in ACTIVE_CONVERSATIONS: del ACTIVE_CONVERSATIONS[target_uid]
-                        continue
-                await send_response(f"✉️ Proceso finalizado. Se enviaron {count} invitaciones exitosamente.")
-            else:
-                try:
-                    # Verificar si el usuario ya está en la sala
-                    room_users_response = await self.highrise.get_room_users()
-                    if isinstance(room_users_response, Error):
-                        await send_response("❌ No pude consultar los usuarios de la sala; inténtalo de nuevo.")
-                        return
-                    is_in_room = False
-                    for u, _ in room_users_response.content:
-                        if u.username.lower() == target.lower():
-                            is_in_room = True
-                            break
-
-                    if is_in_room:
-                        await send_response(f"ℹ️ @{target} ya se encuentra en la sala.")
-                        return
-
-                    target_user = await self.get_user_by_username(target)
-                    if not target_user:
-                        await send_response(f"❌ Usuario @{target} no encontrado.")
-                        return
-
-                    conv_id = ACTIVE_CONVERSATIONS.get(target_user.id)
-                    if not conv_id:
-                        await send_response(f"❌ @{target} no tiene una conversación de DM activa con el bot. Debe enviarle un mensaje primero.")
-                        return
-
-                    try:
-                        # Mensajes específicos para invitación individual
-                        invite_messages_single = [
-                            f"👋 ¡Hola @{target}! Te estoy esperando en mi sala 🎉",
-                            f"✨ @{target}, ven a visitarme, ¡la estamos pasando genial! 🎈",
-                            f"🌟 ¡Hola! Me gustaría que te unieras a nosotros ahora 💃",
-                            f"🔥 @{target}, ¡únete a la diversión en NOCTURNO! 🚀",
-                            "🌈 ¡Te espero! No te pierdas lo que está pasando en la sala 💎"
-                        ]
-                        selected_msg = random.choice(invite_messages_single)
-
-                        # 1. Enviar mensaje de texto
-                        await self.highrise.send_message(conv_id, selected_msg, message_type="text")
-                        await asyncio.sleep(0.5)
-
-                        # 2. Enviar invitación oficial del SDK
-                        official_result = await self.highrise.send_message(
-                            conv_id,
-                            "¡Te invito a mi sala!",
-                            message_type="invite",
-                            room_id=room_id,
-                        )
-                        if isinstance(official_result, Error):
-                            safe_print(f"⚠️ Error en invitación oficial a {target}: {official_result.message}")
-                            fallback_result = await self.highrise.send_message(
-                                conv_id,
-                                f"🔗 ¡Únete aquí! https://high.rs/room?id={room_id}",
-                                message_type="text",
-                            )
-                            if isinstance(fallback_result, Error):
-                                raise RuntimeError(fallback_result.message)
-                            await send_response(f"✅ No se pudo generar la invitación oficial; envié el enlace a @{target}.")
-                        else:
-                            await send_response(f"✅ Invitación oficial enviada por DM a @{target}.")
-                    except Exception as invite_err:
-                        safe_print(f"❌ Fallo al enviar invitación a {target}: {invite_err}")
-                        if any(err in str(invite_err).lower() for err in ["invalid", "not active", "not found"]):
-                            if target_user.id in ACTIVE_CONVERSATIONS: del ACTIVE_CONVERSATIONS[target_user.id]
-                        await send_response(f"❌ No se pudo enviar el DM a @{target}. Conversación no válida.")
-                except Exception as e:
-                    safe_print(f"❌ Error crítico en comando invite individual: {e}")
-                    await send_response("❌ Ocurrió un error al procesar la invitación.")
-            return
-
         # Comando !Dm (mensaje) - Enviar DM a todos los suscriptores (Admin/Owner)
         if msg.startswith("!dm "):
             if not (self.is_admin(user_id) or user_id == OWNER_ID):
@@ -3300,7 +3152,8 @@ class Bot(BaseBot):
 
             count = 0
             for sub_id in subs_to_msg:
-                conv_id = ACTIVE_CONVERSATIONS.get(sub_id)
+                conv_data = ACTIVE_CONVERSATIONS.get(sub_id)
+                conv_id = conv_data.get("id") if isinstance(conv_data, dict) else conv_data
                 if not conv_id:
                     continue
                 try:
@@ -3419,17 +3272,6 @@ class Bot(BaseBot):
             except Exception as e:
                 await send_response(f"❌ Error al intentar cambiar de sala: {e}")
             return
-            if not (self.is_admin(user_id) or user_id == OWNER_ID): await send_response("❌ No tienes permiso"); return
-            parts = msg.split()
-            if len(parts) < 3: await send_response("❌ Uso: !mover @user <room_id>"); return
-            target_username = parts[1].replace("@", "")
-            room_id = parts[2]
-            target_user = await self.get_user_by_username(target_username)
-            if target_user:
-                await self.highrise.move_user_to_room(target_user.id, room_id)
-                await send_response(f"✈️ Moviendo a @{target_username}...")
-            else: await send_response("❌ Usuario no encontrado."); return
-            return
 
         # Comando !test (Clasificar outfit)
         if msg.startswith("!test"):
@@ -3447,33 +3289,13 @@ class Bot(BaseBot):
             outfit = await self.highrise.get_user_outfit(target_user.id)
             if isinstance(outfit, Error): await send_response("❌ Error al obtener outfit"); return
 
-            items_count = len(outfit.items)
+            items_count = len(getattr(outfit, "outfit", []))
             score = min(items_count * 10, 100) # Lógica simple de puntuación
             if score > 80: rank = "🔥 ¡LEGENDARIO!"
             elif score > 50: rank = "✨ Elegante"
             else: rank = "👕 Básico"
 
             await self.highrise.chat(f"👗 Outfit de @{target_username}: {items_count} items.\n📊 Calificación: {score}/100 - {rank}")
-            return
-            response = await self.highrise.get_room_users()
-            if isinstance(response, Error):
-                await send_response("❌ Error obteniendo usuarios")
-                log_event("ERROR", f"get_room_users failed: {response.message}")
-                return
-            users = response.content
-            command_user_position = next((pos for u, pos in users if u.id == user_id), None)
-            target_user_obj = next((u for u, _ in users if u.username == target_username), None)
-            if not command_user_position: await send_response("❌ ¡Error obteniendo tu posición!"); return
-            if not target_user_obj: await send_response( f"❌ ¡Jugador {target_username} no encontrado en la sala!"); return
-            if isinstance(command_user_position, Position):
-                new_position = Position(command_user_position.x + 1, command_user_position.y, command_user_position.z)
-            elif isinstance(command_user_position, AnchorPosition) and command_user_position.offset:
-                new_position = Position(command_user_position.offset.x + 1, command_user_position.offset.y, command_user_position.offset.z)
-            else:
-                await send_response("❌ ¡Error obteniendo tu posición!")
-                return
-            await self.highrise.teleport(target_user_obj.id, new_position)
-            await send_response( f"🎯 @{user.username} movió a {target_username} hacia sí mismo!")
             return
 
         # Comando !follow @user (Admin/Owner) - El bot sigue a un usuario
@@ -3585,10 +3407,10 @@ class Bot(BaseBot):
 
                 # Regla: Formato exacto de colores y estructura
                 love_msg = (
-                    f"<#FF0000>❣️ AMORÓMETRO:\n"
-                    f"<#FFFFFF>👥 USUARIOS: @{u1.username} --> @{u2.username}\n"
-                    f"📊 PORCENTAJE:<#FF0000>{percentage}%\n"
-                    f"<#FFFFFF>📝 TEXTO: {text}"
+                    f"❣️ AMORÓMETRO:\n"
+                    f"👥 USUARIOS: @{u1.username} --> @{u2.username}\n"
+                    f"📊 PORCENTAJE:{percentage}%\n"
+                    f"📝 TEXTO: {text}"
                 )
                 await self.highrise.chat(love_msg)
                 # Optimización: Tiempo mínimo para evitar lag pero ser rápido
@@ -3598,10 +3420,10 @@ class Bot(BaseBot):
             if available_users:
                 u = available_users.pop()
                 love_msg = (
-                    f"<#FF0000>❣️ AMORÓMETRO:\n"
-                    f"<#FFFFFF>👤 USUARIO: @{u.username}\n"
-                    f"📊 PORCENTAJE:<#FF0000>0%\n"
-                    f"<#FFFFFF>📝 TEXTO: 💔 Parece que Cupido anda de vacaciones… o no hay una flecha a tu nombre 😅"
+                    f"❣️ AMORÓMETRO:\n"
+                    f"👤 USUARIO: @{u.username}\n"
+                    f"📊 PORCENTAJE:0%\n"
+                    f"📝 TEXTO: 💔 Parece que Cupido anda de vacaciones… o no hay una flecha a tu nombre 😅"
                 )
                 await self.highrise.chat(love_msg)
 
@@ -3643,10 +3465,10 @@ class Bot(BaseBot):
                 text = get_love_text(percentage)
 
                 love_msg = (
-                    f"<#FF0000>❣️ AMORÓMETRO:\n"
-                    f"<#FFFFFF>👥 USUARIOS: @{u1_username} --> @{u2_username}\n"
-                    f"📊 PORCENTAJE:<#FF0000>{percentage}%\n"
-                    f"<#FFFFFF>📝 TEXTO: {text}"
+                    f"❣️ AMORÓMETRO:\n"
+                    f"👥 USUARIOS: @{u1_username} --> @{u2_username}\n"
+                    f"📊 PORCENTAJE:{percentage}%\n"
+                    f"📝 TEXTO: {text}"
                 )
                 await self.highrise.chat(love_msg)
                 return
@@ -5064,9 +4886,12 @@ class Bot(BaseBot):
                 await self.highrise.send_message(conversation_id, f"🏠 Sala: NOCTURNO\n👤 Usuarios online: {user_count}\n🛡️ Admin: @NOCTURNO_ADMIN")
 
             elif msg == "!outfit":
+                if not (self.is_moderator(user_id) or self.is_admin(user_id) or user_id == OWNER_ID):
+                    await self.highrise.send_message(conversation_id, "❌ Solo moderadores, administradores y propietario pueden consultar outfits por DM.")
+                    return
                 outfit = await self.highrise.get_user_outfit(user_id)
                 if not isinstance(outfit, Error):
-                    items = [item.id.split("-")[-1] for item in outfit.items[:10]]
+                    items = [item.id.split("-")[-1] for item in getattr(outfit, "outfit", [])[:10]]
                     await self.highrise.send_message(conversation_id, f"👕 Tu ropa (Top 10): {', '.join(items)}")
                 else:
                     await self.highrise.send_message(conversation_id, "❌ Error al obtener tu outfit.")
@@ -5292,9 +5117,7 @@ class Bot(BaseBot):
                             try:
                                 result = await self.highrise.send_message(
                                     conv_id,
-                                    "👋 ¡Hola! Te invitamos a pasar un buen rato en la sala, ¡te esperamos! ✨",
-                                    message_type="invite",
-                                    room_id=room_id,
+                                    f"👋 ¡Te invitamos a la sala! Únete aquí: https://high.rs/room?id={room_id} ✨",
                                 )
                                 if isinstance(result, Error):
                                     raise RuntimeError(result.message)
@@ -5342,48 +5165,31 @@ class Bot(BaseBot):
 
                         conv_data = ACTIVE_CONVERSATIONS.get(target_id)
                         conv_id = conv_data.get("id") if isinstance(conv_data, dict) else conv_data
+                        if not conv_id:
+                            await self.highrise.send_message(
+                                conversation_id,
+                                f"❌ @{target} no tiene una conversación activa. Debe escribirle al bot primero.",
+                            )
+                            return
 
                         # 1. Enviar mensaje personal si hay conversación
                         if conv_id:
                             try:
-                                await self.highrise.send_message(conv_id, f"👤: @{inviter_username} te ha invitado a la sala, no tardes... 🎉", message_type="text")
+                                await self.highrise.send_message(conv_id, f"👤: @{inviter_username} te ha invitado a la sala, no tardes... 🎉")
                                 await asyncio.sleep(0.5)
                             except Exception as text_err:
                                 safe_print(f"⚠️ No se pudo enviar el texto previo a la invitación: {text_err}")
 
-                        # 1. Intentar invitación oficial del SDK (send_message con message_type='invite')
-                        if conv_id:
-                            try:
-                                invite_result = await self.highrise.send_message(
-                                    conv_id,
-                                    "¡Te invito a mi sala!",
-                                    message_type="invite",
-                                    room_id=room_id,
-                                )
-                                if isinstance(invite_result, Error):
-                                    safe_print(f"⚠️ Error en invitación oficial DM a {target}: {invite_result.message}")
-                                else:
-                                    await self.highrise.send_message(conversation_id, f"✅ Invitación oficial (DM) enviada a @{target}.")
-                                    return
-                            except Exception as official_err:
-                                safe_print(f"⚠️ Error en invitación oficial DM a {target}: {official_err}")
-
-                        # 2. Fallback final a enlace DM manual
-                        if conv_id:
-                            try:
-                                await self.highrise.send_message(conv_id, f"🔗 ¡Únete aquí! https://high.rs/room?id={room_id}", message_type="text")
-                                await self.highrise.send_message(conversation_id, f"✅ Invitación enviada por DM a @{target} (manual).")
-                                return
-                            except Exception as msg_err:
-                                if any(err in str(msg_err).lower() for err in ["invalid", "not active", "not found"]):
-                                    if target_id in ACTIVE_CONVERSATIONS: del ACTIVE_CONVERSATIONS[target_id]
-                                await self.highrise.send_message(conversation_id, f"❌ Fallo al enviar DM a @{target}.")
-                                return
-
+                        # El SDK solo admite mensajes de texto; enviar un enlace manual.
+                        await self.highrise.send_message(
+                            conv_id,
+                            f"🔗 ¡Únete aquí! https://high.rs/room?id={room_id}",
+                        )
                         await self.highrise.send_message(
                             conversation_id,
-                            f"❌ @{target} no tiene una conversación activa. Debe escribirle al bot primero para que pueda enviarle una invitación oficial.",
+                            f"✅ Enlace de invitación enviado por DM a @{target}.",
                         )
+                        return
                 except Exception as e:
                     safe_print(f"❌ Error en comando invite DM: {e}")
                     try: await self.highrise.send_message(conversation_id, "❌ Error al procesar la invitación.")
@@ -5414,6 +5220,9 @@ class Bot(BaseBot):
                     await self.highrise.send_message(conversation_id, f"👥 Usuarios en línea ({len(online_users)}): {', '.join(online_users[:10])}...")
 
             elif msg.startswith("!wallet"):
+                if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                    await self.highrise.send_message(conversation_id, "❌ Solo administradores y propietario pueden consultar la billetera.")
+                    return
                 balance = await self.get_bot_wallet_balance()
                 await self.highrise.send_message(conversation_id, f"💰 Balance de la billetera: {balance} oro")
 

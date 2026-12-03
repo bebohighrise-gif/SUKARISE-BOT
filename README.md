@@ -55,10 +55,15 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Las pruebas utilizan el `Harness` del SDK y no conectan con Sukarise ni requieren un token real.
+Las pruebas utilizan el `Harness` del SDK y no conectan con Sukarise ni requieren un token real. La suite completa requiere Python 3.13; con Python 3.12 se puede validar sintaxis y JSON, pero el SDK fijado no permite importar toda la suite.
 
 ## Límites del SDK/servidor
 
 No se pueden habilitar por código acciones de voz, traslado de una persona a otra sala, cambio de privilegios nativos ni una operación sincronizada de emotes emparejados. El servidor rechaza los cambios de privilegios aunque el SDK exponga una llamada; no se presentan como operaciones exitosas. El SDK tampoco ofrece la operación para detener un emote ya iniciado ni el endpoint externo de perfiles de Highrise. Los mensajes directos son conversaciones individuales, no grupales.
 
 El código deja esos límites explícitos y la ayuda no anuncia las funciones de voz no disponibles. Consulta [`MIGRATION.md`](MIGRATION.md) y [`AUDITORIA-SUKARISE.md`](AUDITORIA-SUKARISE.md) para el detalle y las mitigaciones aplicables.
+
+
+## Cierre de auditoría
+
+`!invite` funciona únicamente por DM y envía un enlace de sala como texto; no se simula una invitación nativa inexistente. Se retiraron handlers públicos duplicados, ramas inalcanzables, comandos de voz y `!give`, al no existir una operación compatible o una respuesta útil en el SDK fijado. También se corrigió la lectura de outfits y la validación de roles en consultas privadas.

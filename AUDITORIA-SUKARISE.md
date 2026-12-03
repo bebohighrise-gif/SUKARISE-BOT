@@ -33,3 +33,13 @@ No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. L
 ## Comprobaciones
 
 La suite verifica seis pruebas con Python 3.13 y el SDK fijado en `requirements.txt`: traducciones de transporte, rechazo de APIs no soportadas, ayuda segmentada por rol en sala/DM, permisos y solicitudes nativas de moderación en sala, permisos y solicitudes nativas de moderación en DM y VIP por propina exacta de 500. También se compila `main.py` y el módulo de pruebas con `py_compile`.
+
+## Cierre de la segunda pasada
+
+- Se eliminó el handler público duplicado de `!invite`; las invitaciones se procesan únicamente por DM y se envían como texto con enlace `https://high.rs/room?id=...`, porque el SDK fijado no ofrece un tipo nativo `invite`.
+- Se eliminaron ramas inalcanzables posteriores a `!room` y `!test`, el método no soportado de traslado entre salas y los handlers muertos de voz/`!give`.
+- Se corrigieron las conversaciones persistidas como `{id, username}`, la lectura de outfits mediante `.outfit` y las comprobaciones de rol para `!outfit` y `!wallet` por DM.
+- Cuando `emotes_enabled` es falso, los comandos de emote y `!help interaction` ya no ejecutan ni anuncian acciones de emote.
+- `SukariseCompat.chat` elimina etiquetas `<#...>` no renderizadas por el chat real; se conservaron las bienvenidas y sus emojis.
+
+La validación disponible en este entorno es sintaxis, JSON y diff. La suite completa de pytest requiere Python 3.13, mientras que el entorno de auditoría solo dispone de Python 3.12.
