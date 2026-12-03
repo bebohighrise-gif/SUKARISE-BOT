@@ -111,7 +111,14 @@ class SukariseCompat:
         except Exception as exc:
             return Error(str(exc))
 
-    async def send_message(self, conversation_id, content, message_type="text"):
+    async def send_message(self, conversation_id, content, message_type="text", **kwargs):
+        """Envía texto por una conversación; el SDK no tiene mensajes de invitación nativos."""
+        if isinstance(conversation_id, dict):
+            conversation_id = conversation_id.get("id")
+        if not conversation_id:
+            raise ResponseError("Conversation id is required")
+        # message_type/room_id pertenecían a una API antigua; se ignoran para
+        # conservar el fallback de texto sin inventar una operación del SDK.
         return await self.bot.api.send_message(conversation_id, content)
 
     async def join_conversation(self, conversation_id):
@@ -216,7 +223,7 @@ def bold_msg(*lines) -> str:
     """Mensaje enfatizado para Highrise (texto destacado)."""
     if len(lines) == 1 and isinstance(lines[0], (list, tuple)):
         lines = lines[0]
-    parts = [str(l) for l in lines if l is not None]
+    parts = [str(l).replace("**", "").replace("`", "") for l in lines if l is not None]
     return chr(10).join(parts)
 
 
@@ -427,7 +434,14 @@ async def save_bot_inventory(bot_instance):
 # ============================================================================
 
 # Emotes deshabilitados (no gratuitos)
-DISABLED_EMOTE_IDS = {
+DISABLED_EMOTE_IDS = set(config.get("disabled_emote_ids", []))
+EMOTES_ENABLED = bool(config.get("emotes_enabled", True))
+
+# Estos comandos solo tienen sentido en la bandeja de entrada. Se bloquean
+# antes de ejecutar cualquier efecto cuando llegan al chat público o whisper.
+DM_ONLY_COMMANDS = {
+    "!dm", "!auto", "!stopauto", "!sub", "!unsub", "!invite",
+    "!ping", "!time", "!uptime", "!roominfo", "!coinflip", "!random",
 }
 
 emotes = {
@@ -703,6 +717,7 @@ class Bot(BaseBot):
         self.console_msg_task = None
         self.inventory_task = None
         self.bot_username = None  # Se rellena dinámicamente en on_start
+        self.start_time = time.time()
 
     # ========================================================================
     # MÉTODOS DE INICIALIZACIÓN Y CONEXIÓN
@@ -1221,13 +1236,15 @@ class Bot(BaseBot):
             "👤 COMANDOS DE USUARIO:",
             "!info, !role, !stats, !online, !myid",
             "!heart @user [cantidad], !love @user1 @user2",
-            "!emote list, !stop, !tp [punto público], !tplist",
-            "!sub, !unsub, !invite @user",
+            "!tp [punto público], !tplist",
             "!leaderboard heart/active, !rank, !achievements, !daily",
-            "!punch, !slap, !hug, !laugh, !boom @user",
             "DM: !ping, !time, !test, !uptime, !roominfo, !outfit, !coinflip, !random",
             "!help",
         ]
+        if EMOTES_ENABLED:
+            lines.insert(3, "!emote list, !stop")
+            lines.append("!punch, !slap, !hug, !laugh, !boom @user")
+        lines.extend(["!sub / !unsub (solo por DM)", "!invite @user (solo por DM)"])
         if self.is_vip(user_id) or self.is_vip_by_username(username):
             lines.extend([
                 "",
@@ -1468,6 +1485,14 @@ class Bot(BaseBot):
             else:
                 await self.highrise.send_whisper(user.id, text)
 
+        command_word = msg.lower().split(maxsplit=1)[0] if msg else ""
+        if not is_dm and command_word in DM_ONLY_COMMANDS:
+            await self.highrise.send_whisper(
+                user_id,
+                "🔒 Este comando solo está disponible por DM. Escríbeme en privado para usarlo.",
+            )
+            return
+
         # Los canales de voz no están disponibles en el SDK de Sukarise.
         if msg.lower() in {"!voz", "!voice"} or msg.lower().startswith(("!vozadd ", "!vozremove ", "!voiceadd ", "!voiceremove ")):
             return
@@ -1647,6 +1672,9 @@ class Bot(BaseBot):
 
         # Comando !emote list
         if msg == "!emote list":
+            if not EMOTES_ENABLED:
+                await send_response("ℹ️ Los emotes están deshabilitados en esta sala.")
+                return
             total_emotes = len(emotes)
             free_emotes = sum(1 for e in emotes.values() if e["is_free"])
             emote_header = f"🎭 LISTA DE EMOTES ({total_emotes} total, {free_emotes} gratuitos):\n\n"
@@ -4788,6 +4816,7 @@ class Bot(BaseBot):
 
     async def handle_dm_commands(self, user_id: str, conversation_id: str, message: str) -> None:
         """Manejador simplificado para comandos recibidos por DM"""
+        global FOLLOW_TARGET
         msg = message.strip().lower()
 
         # Restricción para no suscriptores en DM
@@ -4987,8 +5016,7 @@ class Bot(BaseBot):
                         USER_INFO[user_id]["vip_expires"] = expiration_date.isoformat()
                         save_user_info()
 
-                        # Anuncio en chat global (solo primera vez)
-                        asyncio.create_task(self.highrise.chat(f"✅ @{username} se ha suscrito enviándome un mensaje a mi inbox..Ahora es vip 24 horas en la sala🎉"))
+                        # La suscripción es una operación privada; no expone datos en sala.
 
                     SUBSCRIBERS.add(user_id)
                     SUBSCRIBER_HISTORY.add(user_id)
@@ -5125,7 +5153,7 @@ class Bot(BaseBot):
                     if "carcel" in TELEPORT_POINTS:
                         p = TELEPORT_POINTS["carcel"]
                         await self.highrise.teleport(target_user.id, Position(p["x"], p["y"], p["z"]))
-                        self.jail_users.add(target_user.id)
+                        JAIL_USERS.add(target_user.id)
                         await self.highrise.send_message(conversation_id, f"⛓️ @{target_username} enviado a la cárcel.")
                     else:
                         await self.highrise.send_message(conversation_id, "❌ Punto 'carcel' no configurado.")
@@ -5136,8 +5164,8 @@ class Bot(BaseBot):
                 target_username = content[8:].strip().replace("@", "")
                 target_user = await self.get_user_by_username(target_username)
                 if target_user:
-                    if target_user.id in self.jail_users:
-                        self.jail_users.remove(target_user.id)
+                    if target_user.id in JAIL_USERS:
+                        JAIL_USERS.remove(target_user.id)
                         if "spawn" in TELEPORT_POINTS:
                             p = TELEPORT_POINTS["spawn"]
                             await self.highrise.teleport(target_user.id, Position(p["x"], p["y"], p["z"]))
@@ -5151,13 +5179,13 @@ class Bot(BaseBot):
                 target_username = content[8:].strip().replace("@", "")
                 target_user = await self.get_user_by_username(target_username)
                 if target_user:
-                    self.follow_target = target_user.id
+                    FOLLOW_TARGET = target_user.id
                     await self.highrise.send_message(conversation_id, f"👣 Siguiendo a @{target_username}.")
                 else:
                     await self.highrise.send_message(conversation_id, "❌ Usuario no encontrado.")
 
             elif msg == "!stop" and (self.is_admin(user_id) or user_id == OWNER_ID):
-                self.follow_target = None
+                FOLLOW_TARGET = None
                 await self.highrise.send_message(conversation_id, "🛑 Siguiendo detenido.")
 
             elif msg.startswith("!teleport ") and (self.is_admin(user_id) or user_id == OWNER_ID):
@@ -5490,7 +5518,10 @@ class Bot(BaseBot):
                         # 2. Agradecer por DM (Bandeja de entrada)
                         # El bot recibe el aviso de oro por DM, por lo que ACTIVE_CONVERSATIONS ya tiene al usuario
                         if sender.id in ACTIVE_CONVERSATIONS:
-                            await self.highrise.send_message(ACTIVE_CONVERSATIONS[sender.id], f"💰 ¡Muchas gracias por tu generosa donación de {tip_amount} oro!")
+                            conv_data = ACTIVE_CONVERSATIONS[sender.id]
+                            conv_id = conv_data.get("id") if isinstance(conv_data, dict) else conv_data
+                            if conv_id:
+                                await self.highrise.send_message(conv_id, f"💰 ¡Muchas gracias por tu generosa donación de {tip_amount} oro!")
 
                         # 3. Instrucción por Susurro (whisper en la sala)
                         await self.highrise.send_whisper(sender.id, "💡 RECUERDA: Si donas exactamente 500 oro, recibirás el rol VIP permanente de forma automática.")

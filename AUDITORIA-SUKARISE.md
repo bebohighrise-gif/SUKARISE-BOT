@@ -23,6 +23,13 @@ La versión conserva el código y las respuestas del bot Fiesta y adapta su comu
 
 No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. Las acciones no soportadas no se anuncian como disponibles en ayuda y el adaptador devuelve errores explícitos en vez de informar éxito.
 
+## Refactorización adicional
+
+- Los comandos de inbox (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) se bloquean en `on_chat`/`on_whisper` antes de ejecutar efectos; el aviso se envía por whisper y el flujo DM vuelve a comprobar suscripción y rol.
+- `SukariseCompat.send_message` acepta los metadatos heredados de invitación solo para mantener el fallback de texto, pero la llamada real al SDK se limita a `send_message(conversation_id, content)`, que es la firma soportada.
+- Se inicializa el reloj de uptime, se corrigen `JAIL_USERS`/`FOLLOW_TARGET` en el manejador DM y se normalizan conversaciones persistidas como objetos `{id, username}`.
+- La ayuda filtra los comandos de emote según `emotes_enabled`; `bold_msg` elimina marcas Markdown que el chat no renderiza como formato nativo.
+
 ## Comprobaciones
 
 La suite verifica seis pruebas con Python 3.13 y el SDK fijado en `requirements.txt`: traducciones de transporte, rechazo de APIs no soportadas, ayuda segmentada por rol en sala/DM, permisos y solicitudes nativas de moderación en sala, permisos y solicitudes nativas de moderación en DM y VIP por propina exacta de 500. También se compila `main.py` y el módulo de pruebas con `py_compile`.

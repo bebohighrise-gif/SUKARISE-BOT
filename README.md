@@ -12,7 +12,7 @@ source .venv/bin/activate              # Windows: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-El repositorio incluye `config.json` con valores de ejemplo. Puedes poner el token en el campo `token`, junto con `room_id` y los IDs del propietario/administradores/moderadores; ajusta las zonas si hace falta. El token y la sala de `config.json` se usan como fallback. Si proporcionas argumentos al SDK o variables de entorno, estos tienen prioridad. Aunque el repositorio sea privado, no hagas commit de un token real: colaboradores autorizados pueden verlo y el secreto permanece en el historial de Git. Para mayor seguridad, usa un archivo privado del alojamiento o variables de entorno.
+El repositorio incluye `config.json` sin secretos. Puedes poner el token en un archivo privado o usar `SUKARISEBOT_TOKEN`, junto con `room_id` y los IDs del propietario/administradores/moderadores; ajusta las zonas si hace falta. Si proporcionas argumentos al SDK o variables de entorno, estos tienen prioridad. No hagas commit de un token real: si un token llegó a estar versionado, revócalo y genera uno nuevo, porque eliminarlo del archivo actual no borra el historial.
 
 Opcionalmente, puedes sobrescribir token y sala con variables de entorno:
 
@@ -40,9 +40,9 @@ Si usas `!room`, mantén actualizado `room_id` dentro de `config.json` y ejecuta
 
 ## Ayuda y permisos
 
-`!help` conserva el flujo de respuesta privada. El primer mensaje muestra comandos generales; a los usuarios normales no se les muestran comandos VIP. Los VIP reciben los comandos generales y los VIP. Moderadores, administradores y propietario reciben además un segundo mensaje de staff. Ese segundo mensaje distingue moderación, administración y acciones exclusivas del propietario. En DM se envían los mismos bloques a la conversación individual.
+`!help` conserva el flujo de respuesta privada. El primer mensaje muestra comandos generales; a los usuarios normales no se les muestran comandos VIP. Moderadores, administradores y propietario reciben además un segundo mensaje de staff. Los comandos de bandeja de entrada (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) no ejecutan lógica desde el chat público: se rechazan con un susurro y deben enviarse por DM, donde vuelven a validar el rol del usuario.
 
-Los mensajes de ayuda se mantienen por debajo del límite de 500 caracteres. La suite verifica el filtrado por rol, el envío en sala y DM y el uso de comandos de moderación por moderadores.
+Los mensajes de ayuda se mantienen por debajo del límite de 500 caracteres y omiten los comandos de emotes cuando `emotes_enabled` es falso. La suite verifica el filtrado por rol, el envío en sala y DM y el uso de comandos de moderación por moderadores.
 
 ## Configuración de zonas y VIP
 

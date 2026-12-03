@@ -4,6 +4,8 @@
   "owner_id": "TU_OWNER_ID_AQUI",
   "admin_ids": [],
   "moderator_ids": [],
+  "emotes_enabled": true,
+  "disabled_emote_ids": [],
   "vip_zone": {
     "x": 16.0,
     "y": 17.0,
