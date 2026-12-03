@@ -42,10 +42,10 @@ class SukariseCompat:
     async def teleport(self, user_id, position):
         return await self.bot.api.teleport_user(user_id, position)
 
-    async def send_emote(self, emote_id, user_id=None):
+    async def send_emote(self, emote_id):
         if emote_id in {"stop", "stop_anim", "emote-stop"}:
             raise ResponseError("SukaRise SDK/server does not provide a stop-emote action")
-        return await self.bot.api.emote(emote_id, target_user_id=user_id)
+        return await self.bot.api.emote(emote_id)
 
     async def react(self, reaction, user_id):
         return await self.bot.api.react(reaction, user_id)
@@ -231,7 +231,7 @@ USER_NAMES = {}
 TELEPORT_POINTS = {}
 IS_ANCHORED = False
 ANCHOR_POSITION = None
-ACTIVE_EMOTES = {}
+OBSERVED_EMOTES = {}
 USER_JOIN_TIMES = {}
 SAVED_OUTFITS = {}
 JAIL_USERS = set()  # Usuarios que fueron enviados a la cárcel por admin/owner
@@ -686,6 +686,7 @@ class Bot(BaseBot):
         self.connection_retries = 0
         self.bot_mode = "idle"
         self.current_emote_task = None
+        self.bot_emote_tasks = {}
         self.flashmode_cooldown = {}
         self.session_active = False
         self.reconnection_in_progress = False
@@ -1063,8 +1064,8 @@ class Bot(BaseBot):
         # Check if they have temporary VIP via !sub
         if user_id in USER_INFO and "vip_expires" in USER_INFO[user_id]:
             try:
-                expires = datetime.fromisoformat(USER_INFO[user_id]["vip_expires"])
-                if datetime.now() < expires:
+                expires = self._coerce_datetime(USER_INFO[user_id]["vip_expires"])
+                if expires and datetime.now() < expires:
                     return True
             except:
                 pass
@@ -1081,8 +1082,8 @@ class Bot(BaseBot):
         for uid, info in USER_INFO.items():
             if info.get("username") == username and "vip_expires" in info:
                 try:
-                    expires = datetime.fromisoformat(info["vip_expires"])
-                    if datetime.now() < expires:
+                    expires = self._coerce_datetime(info["vip_expires"])
+                    if expires and datetime.now() < expires:
                         return True
                 except:
                     continue
@@ -1197,6 +1198,19 @@ class Bot(BaseBot):
         else:
             return f"{seconds}s"
 
+    @staticmethod
+    def _coerce_datetime(value) -> Optional[datetime]:
+        """Normaliza fechas persistidas como texto o como ``datetime``."""
+        if isinstance(value, datetime):
+            return value.replace(tzinfo=None)
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return parsed.replace(tzinfo=None)
+        except (TypeError, ValueError):
+            return None
+
     def get_user_total_time(self, user_id: str) -> int:
         """Obtiene el tiempo total del usuario en la sala"""
         if user_id in USER_INFO:
@@ -1272,62 +1286,67 @@ class Bot(BaseBot):
             return False
 
     async def send_emote_loop(self, user_id: str, emote_id: str):
-        """Inicia la emoción en un bucle infinito sin pausas"""
-        ACTIVE_EMOTES[user_id] = emote_id
+        """Ejecuta un emote del propio bot mientras exista la tarea local.
+
+        ``user_id`` identifica al solicitante para poder cancelar su tarea. No
+        se pasa al SDK: ``target_user_id`` solo apunta el emote hacia alguien y
+        no hace que ese usuario lo ejecute.
+        """
 
         emote_info = next((e for e in emotes.values() if e["id"] == emote_id), None)
         if not emote_info:
-            if user_id in ACTIVE_EMOTES: del ACTIVE_EMOTES[user_id]
             return
 
-        while user_id in ACTIVE_EMOTES and ACTIVE_EMOTES[user_id] == emote_id and ACTIVE_EMOTES[user_id] is not None:
-            try:
-                await self.highrise.send_emote(emote_id, user_id)
-                duration = emote_info.get("duration", 5)
-                # Reducir pausa para transición fluida (2 segundos menos para eliminar pausas)
-                await asyncio.sleep(max(0.05, duration - 2))
-            except Exception as e:
-                print(f"Error en send_emote_loop: {e}")
-                break
-
-        if user_id in ACTIVE_EMOTES and ACTIVE_EMOTES[user_id] is None:
-            del ACTIVE_EMOTES[user_id]
+        task = asyncio.current_task()
+        self.bot_emote_tasks[user_id] = task
+        try:
+            while self.bot_emote_tasks.get(user_id) is task:
+                try:
+                    await self.highrise.send_emote(emote_id)
+                    duration = emote_info.get("duration", 5)
+                    await asyncio.sleep(max(0.05, duration - 2))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    print(f"Error en send_emote_loop: {e}")
+                    await asyncio.sleep(1)
+        finally:
+            if self.bot_emote_tasks.get(user_id) is task:
+                self.bot_emote_tasks.pop(user_id, None)
 
     async def stop_emote_loop(self, user_id: str):
-        """Detiene la emoción en el bucle"""
-        if user_id in ACTIVE_EMOTES:
-            ACTIVE_EMOTES[user_id] = None
+        """Detiene la tarea local sin intentar animar al usuario."""
+        task = self.bot_emote_tasks.pop(user_id, None)
+        if task and not task.done():
+            task.cancel()
             try:
-                stop_animations = ["idle", "idle-loop-happy", "idle-loop-sad", "idle-loop-tired"]
-                for stop_anim in stop_animations:
-                    try:
-                        await self.highrise.send_emote(stop_anim, user_id)
-                        await asyncio.sleep(0.1)
-                    except Exception:
-                        continue
-            except Exception as e:
-                print(f"Error general en stop_animations: {e}")
-
-            await asyncio.sleep(1.0)
-            if user_id in ACTIVE_EMOTES:
-                del ACTIVE_EMOTES[user_id]
+                await task
+            except asyncio.CancelledError:
+                pass
 
     async def floss_loop(self):
-        """Bucle infinito de floss para el bot"""
+        """Bucle de floss del bot con recuperación ante fallos inesperados."""
         floss_emote = "dance-floss"
         floss_duration = 21.0
+        task = asyncio.current_task()
 
-        while self.floss_loop_active and self.bot_mode == "floss":
-            try:
-                await self.highrise.send_emote(floss_emote)
-                await asyncio.sleep(floss_duration)
-            except Exception as e:
-                safe_print(f"Error en floss_loop: {e}")
-                await asyncio.sleep(1)
-
-        # Asegurar limpieza
-        if self.floss_loop_active:
-            self.floss_loop_active = False
+        try:
+            while self.floss_loop_active:
+                try:
+                    await self.highrise.send_emote(floss_emote)
+                    await asyncio.sleep(floss_duration)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    safe_print(f"Error en floss_loop: {e}")
+                    await asyncio.sleep(1)
+        finally:
+            # Los comandos explícitos ponen el flag en False antes de cancelar.
+            # Si la tarea muere por otra razón, se recrea para no dejar el floss
+            # marcado como activo pero detenido.
+            if self.floss_loop_active and self.floss_task is task:
+                safe_print("⚠️ Floss interrumpido; reanudando automáticamente")
+                self.floss_task = asyncio.create_task(self.floss_loop())
 
     async def follow_user_loop(self, target_user_id: str):
         """El bot sigue a un usuario continuamente"""
@@ -1615,12 +1634,13 @@ class Bot(BaseBot):
                 await send_response(f"❌ Usuario/Bot {target_identifier} no encontrado en la sala!")
                 return
 
-            # Verificar si el usuario tiene un emote activo
-            if target_user.id not in ACTIVE_EMOTES or ACTIVE_EMOTES[target_user.id] is None:
-                await send_response(f"❌ {target_user.username} no está ejecutando ningún emote!")
+            # Solo se pueden copiar emotes observados desde eventos reales del SDK.
+            observed = OBSERVED_EMOTES.get(target_user.id)
+            if not observed:
+                await send_response(f"❌ No he observado ningún emote reciente de {target_user.username}.")
                 return
 
-            emote_id = ACTIVE_EMOTES[target_user.id]
+            emote_id = observed["emote_id"]
             emote_name = next((e["name"] for e in emotes.values() if e["id"] == emote_id), emote_id)
 
             # Guardar emote copiado con número incremental (SIN outfit)
@@ -1695,11 +1715,11 @@ class Bot(BaseBot):
                     return
 
                 if emote["is_free"] or user_id == OWNER_ID:
-                    try:
-                        asyncio.create_task(self.send_emote_loop(user.id, emote["id"]))
-                        await self.highrise.send_whisper(user.id, f"💡Bucle [{emote['name']}] emote.\nEscriba 'stop' - para cancelar🛑.")
-                    except Exception as e:
-                        await self.highrise.send_whisper(user.id, f"❌ Error al iniciar animación: {str(e)[:50]}")
+                    await self.highrise.send_whisper(
+                        user.id,
+                        "ℹ️ Sukarise no permite que un bot haga que otro usuario ejecute emotes. "
+                        "Este comando no inicia una animación del bot.",
+                    )
                 else:
                     await self.highrise.send_whisper(user.id, f"❌ El emote #{emote_number} no es gratuito.")
             else:
@@ -1708,12 +1728,15 @@ class Bot(BaseBot):
 
         # Comando !custom [emote_id] - Ejecutar cualquier emote por ID
         if msg.startswith("!custom "):
+            if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                await send_response("❌ Solo el propietario o administradores pueden hacer emotes con el bot.")
+                return
             emote_id = msg[8:].strip()
             if not emote_id:
                 await send_response("❌ Uso: !custom [emote_id]\n💡 Ejemplo: !custom emote-dance")
                 return
             try:
-                await self.highrise.send_emote(emote_id, user.id)
+                await self.highrise.send_emote(emote_id)
                 await send_response(f"🎭 Emote personalizado '{emote_id}' ejecutado")
             except Exception as e:
                 await send_response(f"❌ Error ejecutando emote: {emote_id}\n⚠️ Verifica que el ID sea correcto")
@@ -1733,99 +1756,10 @@ class Bot(BaseBot):
                 break
 
         if msg and not msg.startswith("!") and emote_found:
-            target_user_ids = [user.id]
-            is_vip = self.is_vip(user_id) or self.is_admin(user_id) or user_id == OWNER_ID
-
-            # Caso: emote all
-            if len(msg_parts) >= 2 and msg_parts[1].lower() == "all":
-                if not (self.is_admin(user_id) or user_id == OWNER_ID):
-                    await send_response("❌ ¡Solo Administradores y el Propietario pueden usar animaciones masivas!")
-                    return
-
-                response = await self.highrise.get_room_users()
-                if not isinstance(response, Error):
-                    # Filtrar bots y al bot mismo por ID
-                    target_user_ids = [u.id for u, _ in response.content if u.id != BOT_ID and not any(name in u.username.lower() for name in ["bot", "glux", "highrise"])]
-
-                    if emote["is_free"] or user_id == OWNER_ID:
-                        for target_id in target_user_ids:
-                            asyncio.create_task(self.send_emote_loop(target_id, emote["id"]))
-                        await send_response(f"📣 ¡ANIMACIÓN MASIVA! Todos haciendo: {emote['name']} 🌟")
-                    else:
-                        await send_response(f"❌ El emote '{emote['name']}' no es gratuito.")
-                else:
-                    await send_response("❌ Error obteniendo usuarios")
-                return
-
-            # Caso: emote @usuario
-            if len(msg_parts) >= 2 and msg_parts[1].startswith("@"):
-                target_username = msg_parts[1][1:]
-
-                # Bloquear emotes dirigidos al bot (caso individual con @)
-                response = await self.highrise.get_room_users()
-                if not isinstance(response, Error):
-                    target_user = next((u for u, _ in response.content if u.username.lower() == target_username.lower()), None)
-
-                    # Bloqueo por ID del bot
-                    if target_user and target_user.id == BOT_ID:
-                        await self.highrise.send_emote("emote-death", user.id)
-                        responses = [
-                            "💀 ¡Ni lo intentes @{user.username}! No soy tu marioneta.",
-                            "👻 ¿Intentas bailar con un fantasma @{user.username}? ¡Buen intento!",
-                            "⚰️ ¡Zzz... no estoy disponible para bailes @{user.username}!",
-                            "🛡️ Mi sistema rechaza invitaciones de baile externas @{user.username}.",
-                            "⚡ ¡Error @{user.username}! No tengo articulaciones para ese emote."
-                        ]
-                        await self.highrise.chat(random.choice(responses).format(user=user))
-                        return
-
-                if any(name in target_username.lower() for name in ["bot", "glux", "highrise"]):
-                    await send_response("❌ No puedes usar animaciones en el bot.")
-                    return
-                if not is_vip:
-                    await send_response("❌ ¡Solo usuarios VIP, Administradores y Propietario pueden usar animaciones en otros usuarios!")
-                    return
-                response = await self.highrise.get_room_users()
-                if not isinstance(response, Error):
-                    target_user = next((u for u, _ in response.content if u.username.lower() == target_username.lower()), None)
-
-                    # Bloqueo por ID del bot
-                    if target_user and target_user.id == BOT_ID:
-                        await self.highrise.send_emote("emote-death", user.id)
-                        responses = [
-                            "💀 ¡Ni lo intentes @{user.username}! No soy tu marioneta.",
-                            "👻 ¿Intentas bailar con un fantasma @{user.username}? ¡Buen intento!",
-                            "⚰️ ¡Zzz... no estoy disponible para bailes @{user.username}!",
-                            "🛡️ Mi sistema rechaza invitaciones de baile externas @{user.username}.",
-                            "⚡ ¡Error @{user.username}! No tengo articulaciones para ese emote."
-                        ]
-                        await self.highrise.chat(random.choice(responses).format(user=user))
-                        return
-
-                    if target_user:
-                        # Emote DUO: El autor y el objetivo
-                        target_user_ids = [user.id, target_user.id]
-                    else:
-                        await send_response(f"❌ Usuario @{target_username} no encontrado en la sala")
-                        return
-                else:
-                    await send_response("❌ Error obteniendo usuarios")
-                    return
-
-            # Ejecutar el emote
-            if emote["is_free"] or user_id == OWNER_ID:
-                for target_id in target_user_ids:
-                    asyncio.create_task(self.send_emote_loop(target_id, emote["id"]))
-
-                if len(target_user_ids) > 1:
-                    await send_response(f"🎭 ¡EMOTE DÚO! @{user.username} y @{target_username} haciendo: {emote['name']} ✨")
-                else:
-                    await self.highrise.send_whisper(user.id, f"💡Bucle [{emote['name']}] emote.\nEscriba 'stop' - para cancelar🛑.")
-            else:
-                if len(target_user_ids) > 1:
-                    await send_response(f"❌ El emote '{emote['name']}' no es gratuito.")
-                else:
-                    await self.highrise.send_whisper(user.id, f"❌ El emote '{emote['name']}' no es gratuito.")
+            await send_response(
+                "ℹ️ Los emotes los ejecuta cada usuario desde su cliente. "
+                "El SDK no permite que el bot anime a otra persona."
+            )
             return
 
         # Comando stop (incluyendo "alto" y "Alto")
@@ -1835,7 +1769,7 @@ class Bot(BaseBot):
                 await send_response("🛑Acceso denegado.\nPermisos requeridos: “VIP”")
                 return
 
-            if user.id in ACTIVE_EMOTES:
+            if user.id in self.bot_emote_tasks:
                 await self.stop_emote_loop(user.id)
                 await send_response(f"🛑Bucle de emoticonos detenido.")
             else:
@@ -1847,7 +1781,7 @@ class Bot(BaseBot):
                 if not (self.is_admin(user_id) or user_id == OWNER_ID):
                     await send_response("❌ Acceso denegado.\nPermisos requeridos: “SISTEMA DIRECTIVO”")
                     return
-                active_users = list(ACTIVE_EMOTES.keys())
+                active_users = list(self.bot_emote_tasks.keys())
                 for active_user_id in active_users: await self.stop_emote_loop(active_user_id)
                 await send_response( f"🛑 Detuviste todas las animaciones en la sala.")
                 return
@@ -1873,66 +1807,22 @@ class Bot(BaseBot):
                 return
             return
 
-        # EMOTES MUTUOS SIMPLIFICADOS - Sin "!" (VIP, Admin, Owner)
-        # Formato: "ghostfloat @usuario" o "5 @usuario"
+        # Los emotes dirigidos a otra persona no son ejecutables por el SDK.
+        # Cada usuario debe iniciar su animación desde su propio cliente.
         parts_msg = msg.split()
         if len(parts_msg) >= 2 and parts_msg[1].startswith("@") and not msg.startswith("!"):
-            emote_key = parts_msg[0]
-            target_username = parts_msg[1].replace("@", "")
-
-            # Bloquear emotes mutuos hacia el bot (para todos los usuarios)
-            response = await self.highrise.get_room_users()
-            if not isinstance(response, Error):
-                target_user = next((u for u, _ in response.content if u.username.lower() == target_username.lower()), None)
-                if target_user and target_user.id == "694c37fcb3a6081eecdd9d34":
-                    await self.highrise.send_emote("emote-death", user.id)
-                    responses = [
-                        "💀 ¡Ni lo intentes @{user.username}! No soy tu marioneta.",
-                        "👻 ¿Intentas bailar con un fantasma @{user.username}? ¡Buen intento!",
-                        "⚰️ ¡Zzz... no estoy disponible para bailes @{user.username}!",
-                        "🛡️ Mi sistema rechaza invitaciones de baile externas @{user.username}.",
-                        "⚡ ¡Error @{user.username}! No tengo articulaciones para ese emote."
-                    ]
-                    await self.highrise.chat(random.choice(responses).format(user=user))
-                    return
-
-            if any(name in target_username.lower() for name in ["bot", "glux", "highrise"]):
-                await send_response("❌ No puedes usar animaciones en el bot.")
-                return
-            if not (self.is_vip(user_id) or self.is_admin(user_id) or user_id == OWNER_ID):
-                await self.highrise.send_whisper(user.id, "🛑Acceso denegado.\nPermisos requeridos: “VIP”")
-                return
-
-                emote_found = None
-                if emote_key.isdigit():
-                    emote_found = emotes.get(emote_key)
-                else:
-                    for e in emotes.values():
-                        if e["name"].lower() == emote_key.lower() or e["id"].lower() == emote_key.lower():
-                            emote_found = e
-                            break
-
-                if emote_found and emote_found["is_free"] and emote_found["id"] not in DISABLED_EMOTE_IDS:
-                    response = await self.highrise.get_room_users()
-                    if not isinstance(response, Error):
-                        users = response.content
-                        target_user = next((u for u, _ in users if u.username == target_username), None)
-                        if target_user:
-                            # Activar para el target
-                            asyncio.create_task(self.send_emote_loop(target_user.id, emote_found["id"]))
-                            # Activar para quien envió el comando
-                            asyncio.create_task(self.send_emote_loop(user.id, emote_found["id"]))
-
-                            safe_print(f"🎭 {username} activó dúo '{emote_found['name']}' con {target_username}")
-                            await send_response(f"🎭 ¡EMOTE DÚO! @{username} y @{target_username} haciendo: {emote_found['name']} ✨")
-                            return
+            await send_response(
+                "ℹ️ Los emotes los ejecuta cada usuario desde su cliente. "
+                "El SDK no permite que el bot anime a otra persona."
+            )
+            return
 
         # Comando !stopall
         if msg == "!stopall":
             if not (self.is_admin(user_id) or user_id == OWNER_ID):
                 await send_response("❌ Acceso denegado.\nPermisos requeridos: “SISTEMA DIRECTIVO”")
                 return
-            active_users = list(ACTIVE_EMOTES.keys())
+            active_users = list(self.bot_emote_tasks.keys())
             for active_user_id in active_users: await self.stop_emote_loop(active_user_id)
             await send_response( f"🛑 Detuviste todas las animaciones en la sala.")
             return
@@ -2900,8 +2790,8 @@ class Bot(BaseBot):
                     return
 
                 # Ejecutar emote en ambos usuarios
-                await self.highrise.send_emote(emote["id"], user.id)
-                await self.highrise.send_emote(emote["id"], target_user.id)
+                await self.highrise.send_emote(emote["id"])
+                await self.highrise.send_emote(emote["id"])
 
                 await send_response(f"🎭 Emote mutuo '{emote['name']}' entre @{username} y @{target_username}")
 
@@ -3356,12 +3246,12 @@ class Bot(BaseBot):
             try:
                 # El bot hace el punch
                 print(f"[DEBUG] Enviando emoji-punch a bot {self.bot_id}")
-                await self.highrise.send_emote("emoji-punch", self.bot_id)
+                await self.highrise.send_emote("emoji-punch")
                 await asyncio.sleep(1.5)
 
                 # El usuario hace el revival
                 print(f"[DEBUG] Enviando emote-revival a usuario {target_user.id}")
-                await self.highrise.send_emote("emote-revival", target_user.id)
+                await self.highrise.send_emote("emote-revival")
                 await asyncio.sleep(2.5)
             except Exception as emote_error:
                 print(f"[ERROR] Error en emotes: {emote_error}")
@@ -4055,7 +3945,7 @@ class Bot(BaseBot):
 
                 # PROTECCIÓN ESPECIAL para el BOT
                 if target_username.lower() == BOT_ID.lower() or any(name == target_username.lower() for name in ["bot", "glux", "highrise"]):
-                    await self.highrise.send_emote("emote-death", user.id)
+                    await self.highrise.send_emote("emote-death")
                     responses = [
                         "🛡️ Mi armadura es impenetrable @{user.username}",
                         "⚡ ¡Cuidado @{user.username}! Si me tocas podrías electrocutarte.",
@@ -4084,7 +3974,7 @@ class Bot(BaseBot):
 
                 # Bloquear interacciones hacia el bot
                 if target_username.lower() == BOT_ID.lower() or target_user.id == self.bot_id or any(name == target_username.lower() for name in ["bot", "glux", "highrise"]):
-                    await self.highrise.send_emote("emote-rofl", user.id)
+                    await self.highrise.send_emote("emote-rofl")
                     responses = ["😂 ¡No puedes hacerme eso!", "🤣 ¡Inténtalo de nuevo!", "😝 ¡Soy un bot, no puedes tocarme!", "🤪 ¡Jajaja, buen intento!"]
                     await send_response(random.choice(responses))
                     return
@@ -4108,8 +3998,8 @@ class Bot(BaseBot):
                 if sender_emote_id and receiver_emote_id:
                     # Usar highrise.send_emote directamente en lugar de send_emote_loop
                     # para evitar el bucle infinito en las interacciones
-                    asyncio.create_task(self.highrise.send_emote(sender_emote_id, user.id))
-                    asyncio.create_task(self.highrise.send_emote(receiver_emote_id, target_user.id))
+                    asyncio.create_task(self.highrise.send_emote(sender_emote_id))
+                    asyncio.create_task(self.highrise.send_emote(receiver_emote_id))
 
                     # Log para debug (opcional)
                     safe_print(f"DEBUG: Interaction - Sender: {user.username} ({sender_emote_id}), Target: {target_username} ({receiver_emote_id})")
@@ -4782,7 +4672,7 @@ class Bot(BaseBot):
             # Solo activar protección si se menciona específicamente al bot por ID o nombre reservado
             is_bot = target_username == BOT_ID.lower() or any(name == target_username for name in ["bot", "glux", "highrise"])
             if is_bot:
-                await self.highrise.send_emote("emote-death", user.id)
+                await self.highrise.send_emote("emote-death")
                 responses = [
                     "💀 ¡Ni lo intentes @{user.username}! No soy tu marioneta.",
                     "👻 ¿Intentas bailar con un fantasma @{user.username}? ¡Buen intento!",
@@ -4924,11 +4814,11 @@ class Bot(BaseBot):
                     await self.highrise.send_whisper(user_id, "🛑Acceso denegado.\nPermisos requeridos: “VIP”")
                     return
 
-                asyncio.create_task(self.send_emote_loop(user_id, emote_id))
-                await self.highrise.send_whisper(user_id, f"🎭 Bucle [{keyword}] emote.\nEscriba 'stop' - para cancelar🛑.")
-                safe_print(f"🎭 {username} activó emote automático: {keyword}")
-                emote_activated = True
-                break
+                await self.highrise.send_whisper(
+                    user_id,
+                    "ℹ️ Escribe el emote desde tu cliente de Sukarise; el bot no puede animar a otro usuario.",
+                )
+                return
 
         # Si se activó un emote, no procesar más
         if emote_activated:
@@ -5080,11 +4970,11 @@ class Bot(BaseBot):
                     await self.highrise.send_whisper(user_id, "🛑Acceso denegado.\nPermisos requeridos: “VIP”")
                     return
 
-                asyncio.create_task(self.send_emote_loop(user_id, emote_id))
-                await self.highrise.send_whisper(user_id, f"🎭 Bucle [{keyword}] emote.\nEscriba 'stop' - para cancelar🛑.")
-                safe_print(f"🎭 {username} activó emote automático por susurro: {keyword}")
-                emote_activated = True
-                break
+                await self.highrise.send_whisper(
+                    user_id,
+                    "ℹ️ Escribe el emote desde tu cliente de Sukarise; el bot no puede animar a otro usuario.",
+                )
+                return
 
         if emote_activated:
             return
@@ -5818,15 +5708,18 @@ class Bot(BaseBot):
                 await self.highrise.send_whisper(sender.id, "💝 ¡Gracias por el regalo!")
 
     async def on_emote(self, user: User, emote_id: str, receiver: User | None) -> None:
-        """Manejador de emotes: Protección de emotes mutuos"""
+        """Registra el último emote real observado de un usuario."""
         try:
-            # PROTECCIÓN ESPECIAL para el BOT: Solo permitir si es el bot quien los inicia o si el ID es el del bot
-            if receiver:
-                if user.id != self.bot_id and receiver.id != self.bot_id:
-                    return
-
-            # Aquí iría la lógica normal de emotes si fuera necesaria
-            pass
+            if user.id == getattr(self, "bot_id", None):
+                return
+            OBSERVED_EMOTES[user.id] = {
+                "emote_id": emote_id,
+                "username": user.username,
+                "receiver_id": receiver.id if receiver else None,
+                "recorded_at": datetime.now().isoformat(),
+            }
+            USER_NAMES[user.id] = user.username
+            log_event("EMOTE", f"{user.username} ejecutó {emote_id}")
         except Exception as e:
             safe_print(f"❌ Error en on_emote: {e}")
 
@@ -6002,7 +5895,7 @@ class Bot(BaseBot):
         try:
             while self.bot_mode == "copied" and self.copied_emote_mode:
                 try:
-                    await self.highrise.send_emote(emote_id, self.bot_id)
+                    await self.highrise.send_emote(emote_id)
                     await asyncio.sleep(max(0.1, emote_duration - 0.3))
                 except Exception as e:
                     safe_print(f"❌ Error ejecutando emote copiado: {e}")
@@ -6063,7 +5956,7 @@ class Bot(BaseBot):
                         if emotes_run % 10 == 0:
                             await self.highrise.chat(f"🎭 Ciclo Auto: {emote_name} (#{number})")
 
-                        await self.highrise.send_emote(emote_id, self.bot_id)
+                        await self.highrise.send_emote(emote_id)
                         consecutive_transport_errors = 0
                         emotes_run += 1
 
@@ -6232,7 +6125,11 @@ class Bot(BaseBot):
             return BOT_WALLET
 
     async def show_user_info(self, user: User, public_response: bool = False, conversation_id: str = None):
-        """Muestra información del jugador"""
+        """Muestra información local y del roster disponible del jugador.
+
+        Sukarise no expone en este SDK una Web API de perfiles, por lo que no
+        se inventan seguidores, amigos, crew ni fecha real de cuenta.
+        """
         user_id = user.id
         username = user.username
         self.update_user_info(user_id, username)
@@ -6249,33 +6146,23 @@ class Bot(BaseBot):
         elif self.is_vip(user_id): rol = "⭐ VIP"
         else: rol = "👤 Usuario Normal"
 
-        followers, following, friends, account_created, crew_info = "N/A", "N/A", "N/A", "Sconosciuto", "Sin crew"
-        try:
-            user_info = await self.webapi.get_user(user_id) if hasattr(self, 'webapi') and self.webapi else None
-            if user_info:
-                account_created = user_info.user.joined_at.strftime("%d.%m.%Y %H:%M")
-                USER_INFO[user_id]["account_created"] = user_info.user.joined_at.isoformat()
-                followers, following, friends = str(user_info.user.num_followers), str(user_info.user.num_following), str(user_info.user.num_friends)
-                if hasattr(user_info.user, 'crew') and user_info.user.crew:
-                    crew_name = user_info.user.crew.name if hasattr(user_info.user.crew, 'name') else "Unknown"
-                    crew_info = crew_name
-            elif user_data.get("account_created"):
-                try:
-                    created_dt = datetime.fromisoformat(user_data["account_created"].replace('Z', '+00:00'))
-                    account_created = created_dt.strftime("%d.%m.%Y %H:%M")
-                except: pass
-        except Exception as e: print(f"Errore Web API: {e}")
+        first_seen = self._coerce_datetime(user_data.get("first_seen"))
+        account_created = self._coerce_datetime(user_data.get("account_created"))
+        registered = account_created or first_seen
+        registered_text = registered.strftime("%d.%m.%Y %H:%M") if registered else "No disponible"
+        source_label = "dato guardado" if account_created else "registro local del bot"
 
-        highrise_time = "Sconosciuto"
-        try:
-            if account_created != "Sconosciuto":
-                created_dt = datetime.strptime(account_created, "%d.%m.%Y %H:%M")
-                time_diff = datetime.now() - created_dt
-                days, hours, minutes = time_diff.days, time_diff.seconds // 3600, (time_diff.seconds % 3600) // 60
-                highrise_time = f"{days}d, {hours}h, {minutes}m"
-        except Exception as e: print(f"Errore calcolo tempo Highrise: {e}")
-
-        info_message = f"📊 {username}'s Info:\n🎭 Rol: {rol}\n👥 Crew: {crew_info}\n📅 Registrado: {account_created}\n⏰ Tiempo en HR: {highrise_time}\n💖 Corazones: {hearts}\n💬 Mensajes: {messages}\n👥 Followers: {followers} | Following: {following} | Friends: {friends}"
+        info_message = (
+            f"📊 Información de @{username}:\n"
+            f"🆔 ID: {user_id}\n"
+            f"🎭 Rol: {rol}\n"
+            f"📅 Registrado: {registered_text} ({source_label})\n"
+            f"⏰ Tiempo en sala: {total_time_str}\n"
+            f"💖 Corazones: {hearts}\n"
+            f"💬 Mensajes: {messages}\n"
+            "👥 Seguidores/seguidos/amigos: No disponible en el SDK de Sukarise\n"
+            "👥 Crew: No disponible en el SDK de Sukarise"
+        )
 
         if conversation_id:
             await self.highrise.send_message(conversation_id, info_message)
@@ -6293,9 +6180,11 @@ class Bot(BaseBot):
             log_event("ERROR", f"get_room_users failed: {response.message}")
             return
         users = response.content
+        wanted = username.strip().lstrip("@").casefold()
         for u, _ in users:
-            if u.username == username:
+            if u.username.strip().casefold() == wanted:
                 target_user_id = u.id
+                username = u.username
                 self.update_user_info(target_user_id, username)
                 break
         if not target_user_id:
