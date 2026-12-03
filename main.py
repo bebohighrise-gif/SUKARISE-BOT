@@ -45,6 +45,27 @@ class SukariseCompat:
     async def teleport(self, user_id, position):
         return await self.bot.api.teleport_user(user_id, position)
 
+    async def move_to(self, position):
+        return await self.bot.api.move_to(position)
+
+    async def sit_on(self, anchor):
+        return await self.bot.api.sit_on(anchor)
+
+    async def get_privileges(self, user_id):
+        return await self.bot.api.privileges(user_id)
+
+    async def channel(self, message, tags=(), only_to=None):
+        return await self.bot.api.channel(message, tags=tags, only_to=only_to)
+
+    async def buy_item(self, item_id):
+        return await self.bot.api.buy_item(item_id)
+
+    async def send_bulk_message(self, user_ids, content):
+        return await self.bot.api.send_bulk_message(user_ids, content)
+
+    async def leave_conversation(self, conversation_id):
+        return await self.bot.api.leave_conversation(conversation_id)
+
     async def send_emote(self, emote_id, target_user_id=None):
         if emote_id in {"stop", "stop_anim", "emote-stop"}:
             raise ResponseError("SukaRise SDK/server does not provide a stop-emote action")
@@ -93,6 +114,12 @@ class SukariseCompat:
 
     async def set_outfit(self, items):
         return await self.bot.api.wear(items)
+
+    async def get_gold(self):
+        try:
+            return await self.bot.api.gold()
+        except Exception as exc:
+            return Error(str(exc))
 
     async def get_wallet(self):
         try:
@@ -1229,13 +1256,14 @@ class Bot(BaseBot):
             lines = [
                 "🛡️ COMANDOS ADMINISTRADOR:\n"
                 "!kick, !ban, !unban, !mute, !unmute, !freeze, !jail, !unjail, !banlist, !mutelist\n"
-                "!givevip, !unvip, !auto, !stopauto, !invite all, !room [id]\n"
+                "!givevip, !unvip, !auto, !stopauto, !invite all, !room [id], !dmbulk <mensaje>, !gold\n"
                 "!send, !goto, !summ, !tome, !tp, !follow, !unfollow, !say, !mimic, !copyoutfit\n"
-                "!tip all/only, !wallet, !outfit, !setvipzone, !setdj, !setspawn, !addzone"
+                "!tip all/only, !wallet, !outfit, !setvipzone, !setdj, !setspawn, !addzone\n"
+                "!walk, !sit, !privileges @user"
             ]
             if user_id == OWNER_ID:
                 lines.append(
-                    "👑 EXCLUSIVOS PROPIETARIO: !restart, !setdirectivo, !addmod, !removemod, !delpoint, !setvipzone, !setdj, !setspawn, !x, !y"
+                    "👑 EXCLUSIVOS PROPIETARIO: !restart, !setdirectivo, !addmod, !removemod, !delpoint, !setvipzone, !setdj, !setspawn, !x, !y, !buy, !channel, !leaveconv"
                 )
             return "\n".join(lines)
         if self.is_moderator(user_id):
@@ -1785,6 +1813,95 @@ class Bot(BaseBot):
             await send_response( f"🛑 Detuviste todas las animaciones en la sala.")
             return
 
+        # Operaciones adicionales del SDK real: solo staff autorizado.
+        if msg.startswith("!walk "):
+            if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                await send_response("❌ Solo administradores y propietario pueden mover el bot.")
+                return
+            parts = msg.split()
+            if len(parts) not in (4, 5):
+                await send_response("❌ Uso: !walk <x> <y> <z> [FrontRight|FrontLeft|BackRight|BackLeft]")
+                return
+            try:
+                facing = parts[4].title() if len(parts) == 5 else "FrontRight"
+                if facing not in {"FrontRight", "FrontLeft", "BackRight", "BackLeft"}:
+                    raise ValueError("dirección inválida")
+                await self.highrise.move_to(Position(float(parts[1]), float(parts[2]), float(parts[3]), facing=facing))
+                await send_response("✅ El bot está caminando hacia la posición indicada.")
+            except Exception as exc:
+                await send_response(f"❌ No se pudo mover el bot: {exc}")
+            return
+
+        if msg.startswith("!sit "):
+            if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                await send_response("❌ Solo administradores y propietario pueden sentar el bot.")
+                return
+            parts = msg.split()
+            if len(parts) != 3:
+                await send_response("❌ Uso: !sit <entity_id> <anchor_ix>")
+                return
+            try:
+                await self.highrise.sit_on(AnchorPosition(parts[1], int(parts[2])))
+                await send_response("✅ El bot intentará sentarse en ese asiento.")
+            except Exception as exc:
+                await send_response(f"❌ No se pudo sentar el bot: {exc}")
+            return
+
+        if msg.startswith("!privileges "):
+            if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                await send_response("❌ Solo administradores y propietario pueden consultar privilegios nativos.")
+                return
+            target = await self.get_user_by_username(msg.split(maxsplit=1)[1].lstrip("@"))
+            if not target:
+                await send_response("❌ Usuario no encontrado en la sala.")
+                return
+            try:
+                permissions = await self.highrise.get_privileges(target.id)
+                await send_response(f"🔐 Privilegios nativos de @{target.username}: moderator={permissions.moderator}, designer={permissions.designer}")
+            except Exception as exc:
+                await send_response(f"❌ No se pudieron consultar los privilegios: {exc}")
+            return
+
+        if msg.startswith("!buy "):
+            if user_id != OWNER_ID:
+                await send_response("❌ Solo el propietario puede comprar artículos con el oro del bot.")
+                return
+            item_id = msg.split(maxsplit=1)[1].strip()
+            try:
+                bought = await self.highrise.buy_item(item_id)
+                await send_response(f"{'✅ Compra realizada' if bought else '⚠️ No hay oro suficiente para comprar'}: {item_id}")
+            except Exception as exc:
+                await send_response(f"❌ No se pudo comprar {item_id}: {exc}")
+            return
+
+        if msg.startswith("!channel "):
+            if user_id != OWNER_ID:
+                await send_response("❌ Solo el propietario puede enviar mensajes ocultos entre bots.")
+                return
+            channel_text = message.split(maxsplit=1)[1].strip()
+            try:
+                await self.highrise.channel(channel_text, tags=("sukarise-bot",))
+                await send_response("✅ Mensaje oculto enviado a los bots de la sala.")
+            except Exception as exc:
+                await send_response(f"❌ No se pudo enviar el mensaje oculto: {exc}")
+            return
+
+        if msg.startswith("!leaveconv "):
+            if user_id != OWNER_ID:
+                await send_response("❌ Solo el propietario puede cerrar conversaciones del bot.")
+                return
+            conversation_id = msg.split(maxsplit=1)[1].strip()
+            try:
+                await self.highrise.leave_conversation(conversation_id)
+                for uid, data in list(ACTIVE_CONVERSATIONS.items()):
+                    if (data.get("id") if isinstance(data, dict) else data) == conversation_id:
+                        del ACTIVE_CONVERSATIONS[uid]
+                save_user_conversations()
+                await send_response("✅ Conversación abandonada.")
+            except Exception as exc:
+                await send_response(f"❌ No se pudo abandonar la conversación: {exc}")
+            return
+
         # Comando !myid
         if msg == "!myid": await send_response( f"🆔 Tu ID de usuario es: {user_id}")
 
@@ -2114,6 +2231,17 @@ class Bot(BaseBot):
             return
 
         # Comando !wallet (Owner/Admin)
+        if msg == "!gold":
+            if not (user_id == OWNER_ID or self.is_admin(user_id)):
+                await send_response("❌ Solo administradores y propietario pueden consultar el oro del bot.")
+                return
+            balance = await self.highrise.get_gold()
+            if isinstance(balance, Error):
+                await send_response(f"❌ No se pudo consultar el oro: {balance.message}")
+            else:
+                await send_response(f"💰 Oro real del bot: {balance}")
+            return
+
         if msg == "!wallet":
             if not (user_id == OWNER_ID or self.is_admin(user_id)):
                 await send_response("❌ ¡Solo el propietario y administradores pueden ver el balance del bot!")
@@ -3111,6 +3239,30 @@ class Bot(BaseBot):
                     await self.highrise.chat(spam_msg)
                     await asyncio.sleep(0.5)
             except: await send_response("❌ Cantidad inválida al final del comando"); return
+            return
+
+        # Comando !dmbulk: usa la operación nativa de mensajería masiva del SDK.
+        if msg.startswith("!dmbulk "):
+            if not (self.is_admin(user_id) or user_id == OWNER_ID):
+                await send_response("❌ Solo administradores y propietario pueden usar !dmbulk.")
+                return
+            bulk_msg = message[len("!dmbulk "):].strip()
+            if not bulk_msg:
+                await send_response("❌ Uso: !dmbulk <mensaje>")
+                return
+            recipient_ids = []
+            for sub_id in SUBSCRIBERS:
+                data = ACTIVE_CONVERSATIONS.get(sub_id)
+                if (data.get("id") if isinstance(data, dict) else data):
+                    recipient_ids.append(sub_id)
+            if not recipient_ids:
+                await send_response("ℹ️ No hay conversaciones activas para el envío masivo.")
+                return
+            try:
+                await self.highrise.send_bulk_message(recipient_ids, bulk_msg)
+                await send_response(f"📩 Mensaje masivo enviado a {len(recipient_ids)} conversaciones.")
+            except Exception as exc:
+                await send_response(f"❌ Falló el envío masivo: {exc}")
             return
 
         # Comando !Dm (mensaje) - Enviar DM a todos los suscriptores (Admin/Owner)
@@ -5294,6 +5446,26 @@ class Bot(BaseBot):
             else:
                 log_event("TIP", f"{sender.username} envió un item al bot (no oro)")
                 await self.highrise.send_whisper(sender.id, "💝 ¡Gracias por el regalo!")
+
+    async def on_reaction(self, user: User, reaction: str, receiver: User) -> None:
+        """Registra reacciones reales recibidas desde el SDK."""
+        try:
+            log_event("REACTION", f"{user.username} envió {reaction} a {receiver.username}")
+        except Exception as exc:
+            safe_print(f"❌ Error en on_reaction: {exc}")
+
+    async def on_channel(self, sender_id: str, message: str, tags: tuple[str, ...]) -> None:
+        """Recibe el canal oculto entre bots ofrecido por el SDK."""
+        safe_print(f"📡 Canal de bots de {sender_id} [{', '.join(tags)}]: {message}")
+
+    async def on_moderate(self, moderator_id: str, target_user_id: str, moderation_type: str, duration: int | None) -> None:
+        """Registra moderaciones externas notificadas por el SDK."""
+        log_event("MODERATION", f"{moderator_id} aplicó {moderation_type} a {target_user_id} ({duration}s)")
+
+    async def on_error(self, error: Exception, event=None) -> None:
+        """Conserva los errores del SDK en el registro sin ocultarlos."""
+        safe_print(f"❌ Error del SDK: {error}")
+        log_event("SDK_ERROR", str(error))
 
     async def on_emote(self, user: User, emote_id: str, receiver: User | None) -> None:
         """Registra el último emote real observado de un usuario."""

@@ -64,6 +64,10 @@ No se pueden habilitar por código acciones de voz, traslado de una persona a ot
 El código deja esos límites explícitos: las capacidades inexistentes no se exponen como métodos del adaptador y la ayuda no anuncia funciones no disponibles. Consulta [`MIGRATION.md`](MIGRATION.md) y [`AUDITORIA-SUKARISE.md`](AUDITORIA-SUKARISE.md) para el detalle y las mitigaciones aplicables.
 
 
+## Capacidades SDK y permisos
+
+Se exponen capacidades adicionales reales mediante comandos protegidos: `!walk` y `!sit` requieren administrador o propietario; `!privileges @usuario`, `!dmbulk` y `!gold` requieren administrador o propietario; `!buy`, `!channel` y `!leaveconv` quedan exclusivamente para el propietario. Estos comandos usan `move_to`, `sit_on`, `privileges`, `send_bulk_message`, `gold`, `buy_item`, `channel` y `leave_conversation`. El SDK documenta que `set_privileges` siempre es rechazado por Sukarise, por lo que no se ofrece como comando falso.
+
 ## Cierre de auditoría
 
 `!invite` funciona únicamente por DM y envía un enlace de sala como texto; no se simula una invitación nativa inexistente. Se retiraron handlers públicos duplicados, ramas inalcanzables, comandos de voz y `!give`, al no existir una operación compatible o una respuesta útil en el SDK fijado. También se corrigió la lectura de outfits, la validación de roles en consultas privadas y el direccionamiento de emotes mediante `target_user_id` real del SDK.

@@ -55,3 +55,15 @@ La suite de regresión con Python 3.13 y el SDK fijado en `requirements.txt` cub
 - `SukariseCompat.chat` elimina etiquetas `<#...>` no renderizadas por el chat real; se conservaron cinco bienvenidas variadas con emojis.
 
 La validación disponible en este entorno es sintaxis, JSON y diff. La suite completa de pytest requiere Python 3.13, mientras que el entorno de auditoría solo dispone de Python 3.12.
+
+## Capacidades SDK expuestas en comandos
+
+La segunda ampliación no inventa operaciones: añade comandos sobre métodos reales del SDK y aplica permisos antes de llamar a la API:
+
+- `!walk x y z [dirección]` y `!sit entity_id anchor_ix`: administrador o propietario; usan `move_to` y `sit_on`.
+- `!privileges @usuario`: administrador o propietario; consulta derechos nativos con `privileges`.
+- `!buy item_id`, `!channel mensaje` y `!leaveconv conversation_id`: únicamente propietario; usan `buy_item`, `channel` y `leave_conversation`.
+- `!dmbulk mensaje` y `!gold`: administrador o propietario; usan `send_bulk_message` y `gold`.
+- Los eventos reales `on_reaction`, `on_channel`, `on_moderate` y `on_error` también están implementados.
+
+`set_privileges` no se expone como comando porque la propia documentación del SDK confirma que Sukarise lo rechaza siempre; ofrecerlo como función ejecutable produciría un comando roto, contrario al prompt.
