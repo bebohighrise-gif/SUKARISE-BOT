@@ -1270,9 +1270,8 @@ class Bot(BaseBot):
             "!leaderboard heart/active, !rank, !achievements, !daily",
             "!help",
         ]
-        if EMOTES_ENABLED:
-            lines.insert(3, "!emote list, !stop")
-            lines.append("!punch, !slap, !hug, !laugh, !boom @user")
+        # Los emotes tienen su ayuda independiente en !help interaction y no
+        # se mezclan con la lista principal de comandos por rol.
         if is_dm:
             lines.append("📨 COMANDOS DM: !ping, !time, !test, !uptime, !roominfo, !outfit, !coinflip, !random")
             lines.append("!sub / !unsub, !invite @user")
@@ -1290,7 +1289,7 @@ class Bot(BaseBot):
             lines = [
                 "🛡️ COMANDOS ADMINISTRADOR:\n"
                 "!kick,!ban,!unban,!mute,!unmute,!freeze,!jail,!unjail\n"
-                "!givevip,!unvip,!auto,!invite all,!room,!dmbulk,!gold,!send,!goto,!summ,!tome,!tp\n"
+                "!givevip,!unvip,!room,!dmbulk,!gold,!send,!goto,!summ,!tome,!tp\n"
                 "!tip all/only,!wallet,!outfit,!addzone,!walk,!sentar,!sit,!privileges\n"
                 "🚶 RUTA: !ruta iniciar,!cambiar,!ruta parar,!nocaminar"
             ]

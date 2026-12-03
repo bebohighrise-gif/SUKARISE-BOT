@@ -28,7 +28,7 @@ No se puede eliminar ninguna de esas restricciones solo con un cambio del bot. L
 - Los comandos de inbox (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) se bloquean en `on_chat`/`on_whisper` antes de ejecutar efectos; el aviso se envía por whisper y el flujo DM vuelve a comprobar suscripción y rol.
 - `SukariseCompat.send_message` usa únicamente la firma real `send_message(conversation_id, content)`; no conserva metadatos heredados ni tipos de mensaje inventados.
 - Se inicializa el reloj de uptime, se corrigen `JAIL_USERS`/`FOLLOW_TARGET` en el manejador DM y se normalizan conversaciones persistidas como objetos `{id, username}`.
-- La ayuda filtra los comandos de emote según `emotes_enabled`; `bold_msg` elimina marcas Markdown que el chat no renderiza como formato nativo.
+- La ayuda principal filtra por rol y no lista emotes; `!help interaction` los muestra solo cuando `emotes_enabled` está activo. `bold_msg` elimina marcas Markdown que el chat no renderiza como formato nativo.
 
 ## Matriz de cobertura del prompt original
 
