@@ -40,7 +40,7 @@ Si usas `!room`, mantén actualizado `room_id` dentro de `config.json` y ejecuta
 
 ## Ayuda y permisos
 
-`!help` conserva el flujo de respuesta privada y filtra por rol: el usuario normal ve solo comandos generales, el VIP ve generales más VIP, el moderador ve moderación y el administrador/propietario ve sus controles correspondientes. La ayuda principal no lista emotes ni comandos de bandeja de entrada. Los comandos DM (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) tienen su propia ayuda al escribir `!help` por DM, donde vuelven a validar suscripción y rol.
+`!help` conserva el flujo de respuesta privada y filtra por rol de forma acumulativa: el usuario normal ve solo comandos generales; el VIP ve generales + VIP; el moderador ve generales + VIP + moderación; el administrador ve todo lo anterior + administración; y el propietario ve todo, incluidos sus comandos exclusivos. La ayuda principal no lista emotes ni comandos de bandeja de entrada. Los comandos DM (`!sub`, `!unsub`, `!invite`, `!dm`, `!auto`, `!stopauto` y consultas privadas) tienen su propia ayuda al escribir `!help` por DM, donde vuelven a validar suscripción y rol.
 
 Los mensajes de ayuda se mantienen por debajo del límite de 500 caracteres. Los emotes se consultan aparte con `!help interaction` cuando están habilitados. La suite verifica el filtrado por rol, el envío en sala y DM y el uso de comandos de moderación por moderadores.
 

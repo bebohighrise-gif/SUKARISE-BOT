@@ -79,12 +79,16 @@ def test_help_is_role_filtered_and_sent_in_one_or_two_messages(monkeypatch: pyte
         assert "COMANDOS MODERADOR" in harness.whispers[3]
         assert "!kick" in harness.whispers[3]
         assert "!jail" not in harness.whispers[3]
+        assert "COMANDOS VIP" in harness.whispers[2]
+        assert "!vip" in harness.whispers[2]
         assert len(harness.whispers[3]) <= 500
 
         await harness.say("owner", "!help")
         assert len(harness.whispers) == 6
         assert "COMANDOS ADMINISTRADOR" in harness.whispers[5]
         assert "EXCLUSIVOS PROPIETARIO" in harness.whispers[5]
+        assert "COMANDOS VIP" in harness.whispers[4]
+        assert "!vip" in harness.whispers[4]
         staff_help = bot.get_staff_help_for_user("user-owner")
         assert "COMANDOS ADMINISTRADOR" in staff_help
         assert "EXCLUSIVOS PROPIETARIO" in staff_help
@@ -96,6 +100,8 @@ def test_help_is_role_filtered_and_sent_in_one_or_two_messages(monkeypatch: pyte
         await harness.say("admin", "!help")
         admin_help = harness.whispers[7]
         assert "COMANDOS ADMINISTRADOR" in admin_help
+        assert "COMANDOS VIP" in harness.whispers[6]
+        assert "COMANDOS MODERADOR" in admin_help
         assert "!wallet" in admin_help
         assert "!auto" not in admin_help
         assert "!dm <mensaje>" not in admin_help

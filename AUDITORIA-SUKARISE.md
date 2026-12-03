@@ -8,7 +8,7 @@ La versión conserva el código y las respuestas del bot Fiesta y adapta su comu
 - Sala y posiciones: roster mantenido por el SDK, reacciones, emotes individuales y `teleport_user`.
 - Moderación: `kick`, `ban`, `unban` y `mute`. El servidor usa `unban` también para levantar silencios; por ello `!unmute` conserva el nombre y llama esa operación.
 - Se corrigieron las comprobaciones de rol para que los moderadores autorizados puedan usar kick, ban, unban, mute y unmute desde sala y DM. Los handlers DM ya no llaman `ban_user`/`mute_user` inexistentes: usan llamadas reales del SDK, mantienen estado local de expiración y manejan rechazos.
-- Ayuda: normal recibe únicamente comandos generales; VIP recibe generales más VIP; moderador recibe comandos de moderación; admin ve comandos compartidos de administración; propietario recibe adicionalmente el subbloque propietario. Cada mensaje se valida por debajo de 500 caracteres. La ruta DM usa la conversación individual.
+- Ayuda: normal recibe únicamente comandos generales; VIP recibe generales más VIP; moderador hereda generales + VIP + moderación; admin hereda todo lo anterior + administración; propietario recibe todo más el subbloque propietario. Cada mensaje se valida por debajo de 500 caracteres. La ruta DM usa la conversación individual.
 - La propina exacta de 500 de oro concede VIP. Los valores predeterminados de configuración son VIP `(16.0, 17.0, 19.0)`, DJ `(15.5, 16.0, 2.5)` y directivo `(5.0, 17.5, 4.5)`. No se precargan jail, spawn ni zonas prohibidas; jail se crea al primer uso.
 
 ## Limitaciones confirmadas

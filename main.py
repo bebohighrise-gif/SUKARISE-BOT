@@ -1275,7 +1275,8 @@ class Bot(BaseBot):
         if is_dm:
             lines.append("📨 COMANDOS DM: !ping, !time, !test, !uptime, !roominfo, !outfit, !coinflip, !random")
             lines.append("!sub / !unsub, !invite @user")
-        if self.is_vip(user_id) or self.is_vip_by_username(username):
+        has_staff_access = self.is_moderator(user_id) or self.is_admin(user_id) or self.is_owner(user_id)
+        if self.is_vip(user_id) or self.is_vip_by_username(username) or has_staff_access:
             lines.extend([
                 "",
                 "⭐ COMANDOS VIP:",
@@ -1287,10 +1288,11 @@ class Bot(BaseBot):
         """Ayuda de staff, con comandos DM privilegiados solo dentro de DM."""
         if self.is_admin(user_id) or user_id == OWNER_ID:
             lines = [
-                "🛡️ COMANDOS ADMINISTRADOR:\n"
-                "!kick,!ban,!unban,!mute,!unmute,!freeze,!jail,!unjail\n"
+                "⚖️ COMANDOS MODERADOR:\n"
+                "!kick,!ban,!unban,!mute,!unmute,!tip all/only,!outfit\n"
+                "\n🛡️ COMANDOS ADMINISTRADOR:\n"
                 "!givevip,!unvip,!room,!dmbulk,!gold,!send,!goto,!summ,!tome,!tp\n"
-                "!tip all/only,!wallet,!outfit,!addzone,!walk,!sentar,!sit,!privileges\n"
+                "!freeze,!jail,!unjail,!wallet,!addzone,!walk,!sentar,!sit,!privileges\n"
                 "🚶 RUTA: !ruta iniciar,!cambiar,!ruta parar,!nocaminar"
             ]
             if user_id == OWNER_ID:
